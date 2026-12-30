@@ -2055,9 +2055,13 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
     window.requestAnimationFrame(() => element?.scrollIntoView({ behavior: "smooth", block: "center" }));
   }, [focusRequestId]);
 
-  const roomRequests = selectedRoom
-    ? requests.filter((row: any) => Number(row.request.roomId) === Number(selectedRoom))
-    : [];
+  // Kepala gudang harus melihat antrean lintas ruangan. Filter selectedRoom
+  // hanya berlaku untuk petugas; akun admin tidak memilih satu ruangan aktif.
+  const roomRequests = isAdmin
+    ? requests
+    : selectedRoom
+      ? requests.filter((row: any) => Number(row.request.roomId) === Number(selectedRoom))
+      : [];
 
   const filtered = filter === "all"
     ? roomRequests
