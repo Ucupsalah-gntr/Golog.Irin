@@ -2034,7 +2034,125 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     </div>
   );
 }
-function InboundView({ items, warehouses, onSubmit, busy }: any) { const [form, setForm] = useState({ itemId: "", quantity: "", sourceWarehouseId: "", notes: "", occurredAt: new Date().toISOString().slice(0, 10) }); return <Card className="max-w-3xl border-slate-200/80 shadow-sm"><CardHeader><CardTitle>Catat barang masuk</CardTitle><p className="mt-1 text-sm text-slate-500">Penerimaan dari Gudang Farmasi, Gudang RT, CSSD, atau Laboratorium.</p></CardHeader><CardContent><div className="grid gap-4 md:grid-cols-2"><Field label="Barang"><select className="h-10 w-full rounded-lg border-2 border-[#9CCED8] bg-[#FFFFFF] px-3 text-sm text-[#07304A] shadow-[inset_0_0_0_2px_rgba(255,250,240,0.52)]" value={form.itemId} onChange={(e) => setForm({ ...form, itemId: e.target.value })}><option value="">Pilih barang</option>{items.map((item: any) => <option key={item.id} value={item.id}>{item.name} · {item.sku}</option>)}</select></Field><Field label="Sumber gudang"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.sourceWarehouseId} onChange={(e) => setForm({ ...form, sourceWarehouseId: e.target.value })}><option value="">Pilih gudang sumber</option>{warehouses.filter((w: any) => w.kind === "source").map((w: any) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Field><Field label="Jumlah"><Input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} placeholder="0" /></Field><Field label="Tanggal kejadian"><Input type="date" value={form.occurredAt} onChange={(e) => setForm({ ...form, occurredAt: e.target.value })} /></Field><div className="md:col-span-2"><Field label="Catatan"><Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Nomor dokumen, nota, atau keterangan penerimaan" /></Field></div></div><Button className="mt-6" disabled={busy || !form.itemId || !form.quantity || !form.sourceWarehouseId} onClick={() => onSubmit({ itemId: Number(form.itemId), quantity: Number(form.quantity), sourceWarehouseId: Number(form.sourceWarehouseId), occurredAt: new Date(form.occurredAt) })}><ArrowDownToLine size={16} className="mr-2" />Simpan barang masuk</Button></CardContent></Card> }
+function InboundView({ items, warehouses, onSubmit, busy }: any) {
+  const [form, setForm] = useState({
+    itemId: "",
+    quantity: "",
+    sourceWarehouseId: "",
+    notes: "",
+    occurredAt: new Date().toISOString().slice(0, 10),
+  });
+  const [itemSearch, setItemSearch] = useState("");
+
+  const selectedItem = items.find((item: any) => String(item.id) === form.itemId);
+
+  function updateItemSearch(value: string) {
+    setItemSearch(value);
+    const normalizedValue = value.trim().toLocaleLowerCase();
+    const exactOption = items.find((item: any) =>
+      (String(item.name) + " · " + String(item.sku)).toLocaleLowerCase() === normalizedValue,
+    );
+    const exactNameMatches = items.filter((item: any) =>
+      String(item.name).trim().toLocaleLowerCase() === normalizedValue,
+    );
+    const match = exactOption ?? (exactNameMatches.length === 1 ? exactNameMatches[0] : undefined);
+    setForm((current) => ({ ...current, itemId: match ? String(match.id) : "" }));
+  }
+
+  return (
+    <Card className="max-w-3xl border-slate-200/80 shadow-sm">
+      <CardHeader>
+        <CardTitle>Catat barang masuk</CardTitle>
+        <p className="mt-1 text-sm text-slate-500">
+          Penerimaan dari Gudang Farmasi, Gudang RT, CSSD, atau Laboratorium.
+        </p>
+      </CardHeader>
+      <CardContent>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field label="Nama barang">
+            <Input
+              list="inbound-item-options"
+              value={itemSearch}
+              onChange={(event) => updateItemSearch(event.target.value)}
+              placeholder="Ketik nama barang atau SKU…"
+              autoComplete="off"
+              aria-label="Cari nama barang atau SKU"
+              className="h-10 w-full border-2 border-[#9CCED8] bg-[#FFFFFF] text-sm text-[#07304A]"
+            />
+            <datalist id="inbound-item-options">
+              {items.map((item: any) => (
+                <option
+                  key={item.id}
+                  value={String(item.name) + " · " + String(item.sku)}
+                />
+              ))}
+            </datalist>
+            {selectedItem ? (
+              <p className="mt-1 text-xs text-emerald-700">
+                Dipilih: SKU {selectedItem.sku} · Satuan {selectedItem.unit || "—"}
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                Ketik untuk mencari, lalu pilih barang dari saran. Barang baru perlu didaftarkan dahulu di menu Stok Barang.
+              </p>
+            )}
+          </Field>
+          <Field label="Sumber gudang">
+            <select
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              value={form.sourceWarehouseId}
+              onChange={(event) => setForm({ ...form, sourceWarehouseId: event.target.value })}
+            >
+              <option value="">Pilih gudang sumber</option>
+              {warehouses.filter((warehouse: any) => warehouse.kind === "source").map((warehouse: any) => (
+                <option key={warehouse.id} value={warehouse.id}>{warehouse.name}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Jumlah">
+            <Input
+              type="number"
+              min="1"
+              value={form.quantity}
+              onChange={(event) => setForm({ ...form, quantity: event.target.value })}
+              placeholder="0"
+            />
+          </Field>
+          <Field label="Tanggal kejadian">
+            <Input
+              type="date"
+              value={form.occurredAt}
+              onChange={(event) => setForm({ ...form, occurredAt: event.target.value })}
+            />
+          </Field>
+          <div className="md:col-span-2">
+            <Field label="Catatan">
+              <Textarea
+                value={form.notes}
+                onChange={(event) => setForm({ ...form, notes: event.target.value })}
+                placeholder="Nomor dokumen, nota, atau keterangan penerimaan"
+              />
+            </Field>
+          </div>
+        </div>
+        <Button
+          className="mt-6"
+          disabled={busy || !form.itemId || !form.quantity || Number(form.quantity) < 1 || !form.sourceWarehouseId}
+          onClick={() => onSubmit({
+            itemId: Number(form.itemId),
+            quantity: Number(form.quantity),
+            sourceWarehouseId: Number(form.sourceWarehouseId),
+            occurredAt: new Date(form.occurredAt),
+            notes: form.notes,
+          })}
+        >
+          <ArrowDownToLine size={16} className="mr-2" />
+          Simpan barang masuk
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
 
 function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUserId, todayRoomLocks, selectedRoom, selectedRoomName, setSelectedRoom, onMineDateLockChange, accessibleRooms, roomAccessLoading, roomAccessError, onRetryRoomAccess, lines, setLines, total, onCreate, onVerify, busy, focusRequestId }: any) {
   const [priority, setPriority] = useState("normal");
