@@ -371,11 +371,20 @@ export const appRouter = router({
         if (!itemRows[0]) throw new TRPCError({ code: "BAD_REQUEST", message: "Barang tidak ditemukan atau sudah tidak aktif." });
 
         const warehouseRows = await tx
-          .select({ id: warehouses.id })
+          .select({ id: warehouses.id, kind: warehouses.kind })
           .from(warehouses)
-          .where(and(eq(warehouses.id, input.sourceWarehouseId), eq(warehouses.active, true)))
+          .where(and(
+            eq(warehouses.id, input.sourceWarehouseId),
+            eq(warehouses.active, true),
+            eq(warehouses.kind, "source"),
+          ))
           .limit(1);
-        if (!warehouseRows[0]) throw new TRPCError({ code: "BAD_REQUEST", message: "Gudang sumber tidak ditemukan atau sudah tidak aktif." });
+        if (!warehouseRows[0]) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Pilih gudang sumber yang aktif. Gudang Logistik IR tidak dapat dipakai sebagai gudang asal barang masuk.",
+          });
+        }
 
         const result = await tx.insert(stockMovements).values({
           ...input,
