@@ -126,6 +126,10 @@ export const appRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
 
       return db.transaction(async (tx) => {
+        // Serialize concurrent creates for the same normalized SKU. Locking a
+        // matching row alone cannot protect the "no row exists" case.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.sku.toLowerCase()}, 0))`);
+
         // SKU uniqueness is case-insensitive for inventory purposes, even though
         // the historical PostgreSQL unique index is case-sensitive.
         const duplicateSku = await tx.select({ id: items.id, sku: items.sku }).from(items)
