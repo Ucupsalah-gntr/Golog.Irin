@@ -1705,7 +1705,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
 
   return (
     <div className="space-y-5">
-      <Card className="overflow-hidden">
+      <Card className="overflow-visible">
         <CardHeader className="border-b border-[#9CCED8]/60 pb-5">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
             <div className="max-w-2xl">
@@ -1835,15 +1835,21 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
 
           <div className="mt-5 rounded-2xl border border-[#9CCED8] bg-[#F4FAFC]/55 p-3 sm:p-4">
             <div className="flex flex-col gap-3 lg:flex-row">
-              <div className="relative min-w-0 flex-1">
-                <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#55727C]" />
-                <Input
+              <div className="relative z-20 min-w-0 flex-1">
+                <SearchableChoice
+                  ariaLabel="Cari barang pada daftar stok"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama barang, SKU, atau gudang sumber…"
-                  className="h-11 border-[#9CCED8] bg-white pl-10"
-                  aria-label="Cari stok"
+                  onChange={setSearch}
+                  placeholder="Klik untuk pilih barang atau ketik nama/SKU…"
+                  className="h-11 w-full rounded-lg border border-[#9CCED8] bg-white px-3 pl-10 text-sm text-[#07304A]"
+                  options={[
+                    { value: "", label: "Semua barang" },
+                    ...Array.from(new Map(rows.map((row: any) => [String(row.name ?? ""), row])).values())
+                      .sort((a: any, b: any) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "id"))
+                      .map((row: any) => ({ value: String(row.name ?? ""), label: `${row.name ?? "Barang"}${row.sku ? " · " + row.sku : ""}` })),
+                  ]}
                 />
+                <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#55727C]" />
               </div>
               {isAdmin && (
                 <div className="flex flex-wrap items-center gap-2">
