@@ -563,3 +563,56 @@
 .golog-app [class*="text-[#0091B9]"] { color: var(--golog-teal) !important; }
 .golog-app [class*="text-[#FF6500]"] { color: #D94A1A !important; }
 .golog-app [class*="text-[#FFD500]"] { color: #8A6800 !important; }
+
+
+/* Mobile stock history table: keep identity columns readable without pushing the
+   page wider than the viewport. The date columns remain horizontally scrollable. */
+.golog-app .stock-history-panel,
+.golog-app .stock-history-scroll {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.golog-app .stock-history-scroll {
+  --stock-name-width: clamp(140px, 40vw, 156px);
+  --stock-sku-width: clamp(86px, 25vw, 96px);
+  --stock-day-width: 64px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #9cced8 transparent;
+}
+
+.golog-app .stock-history-table {
+  width: max-content;
+  min-width: 100%;
+  table-layout: fixed;
+}
+
+.golog-app .stock-history-name-col {
+  width: var(--stock-name-width);
+  min-width: var(--stock-name-width);
+  max-width: var(--stock-name-width);
+}
+
+.golog-app .stock-history-sku-col {
+  position: sticky;
+  left: var(--stock-name-width);
+  width: var(--stock-sku-width);
+  min-width: var(--stock-sku-width);
+  max-width: var(--stock-sku-width);
+}
+
+.golog-app .stock-history-day-col {
+  width: var(--stock-day-width);
+  min-width: var(--stock-day-width);
+}
+
+@media (min-width: 640px) {
+  .golog-app .stock-history-scroll {
+    --stock-name-width: 238px;
+    --stock-sku-width: 118px;
+    --stock-day-width: 86px;
+  }
+}
