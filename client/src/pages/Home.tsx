@@ -1781,20 +1781,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
               </select>
               {!isAdmin && <p className="mt-1.5 text-xs text-[#55727C]">Pilihan lokasi mengikuti akses ruangan akun Anda.</p>}
             </div>
-            <div className="min-w-0">
-              <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-[#55727C]">Riwayat saldo · 7 hari</p>
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari sebelumnya" onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, -7))}>
-                  <span aria-hidden="true">←</span>
-                </Button>
-                <div className="min-w-[190px] flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 py-2 text-center text-xs font-semibold text-[#07304A]">
-                  {formatJakartaDayLabel(historyStartDate)} – {formatJakartaDayLabel(historyEndDate)}
-                </div>
-                <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari berikutnya" disabled={!canMoveToNextHistoryPage} onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, 7))}>
-                  <span aria-hidden="true">→</span>
-                </Button>
-              </div>
-            </div>
+
           </div>
           {stockLocationsQuery.isLoading && <div className="rounded-xl border border-[#9CCED8] p-5 text-sm text-[#315563]">Memuat pilihan lokasi…</div>}
           {stockLocationsQuery.isError && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">Gagal memuat daftar lokasi. <Button size="sm" variant="outline" onClick={() => stockLocationsQuery.refetch()}>Coba lagi</Button></div>}
@@ -1802,6 +1789,74 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
           {selectedLocation && historyQuery.isLoading && <div className="rounded-xl border border-[#9CCED8] p-5 text-sm text-[#315563]">Memuat saldo dan riwayat tujuh hari…</div>}
           {selectedLocation && historyQuery.isError && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">Gagal memuat riwayat saldo. <Button size="sm" variant="outline" onClick={() => historyQuery.refetch()}>Coba lagi</Button></div>}
           {historyQuery.data && <>
+          <section className="mt-5 overflow-hidden rounded-2xl border border-[#9CCED8] bg-white">
+            <div className="flex flex-col gap-3 border-b border-[#9CCED8]/70 bg-[#F4FAFC] px-3 py-3 sm:px-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-[#07304A]">Riwayat saldo harian</h3>
+                  <p className="text-xs text-[#55727C]">Saldo akhir setiap hari · Hari ini adalah saldo berjalan.</p>
+                </div>
+                <p className="shrink-0 text-[11px] text-[#55727C]">Diperbarui {new Date(historyQuery.data.lastUpdatedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB</p>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C8E1E8] bg-white px-2.5 py-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#55727C]">Periode tampilan</p>
+                  <p className="text-xs font-semibold text-[#07304A]">{formatJakartaDayLabel(historyStartDate)} – {formatJakartaDayLabel(historyEndDate)}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari sebelumnya" onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, -7))}>
+                    <span aria-hidden="true">←</span>
+                  </Button>
+                  <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari berikutnya" disabled={!canMoveToNextHistoryPage} onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, 7))}>
+                    <span aria-hidden="true">→</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <div className="max-h-[min(62vh,620px)] overflow-auto overscroll-contain">
+              <table className="w-full min-w-[850px] border-separate border-spacing-0 text-sm">
+                <thead>
+                  <tr>
+                    <th className="sticky left-0 top-0 z-40 w-[178px] min-w-[178px] border-b border-r border-[#9CCED8] bg-[#E6F4F7] px-3 py-3 text-left text-xs font-semibold text-[#07304A] shadow-[2px_0_3px_rgba(7,48,74,0.06)]">Nama barang</th>
+                    <th className="sticky left-[178px] top-0 z-40 w-[126px] min-w-[126px] border-b border-r border-[#9CCED8] bg-[#E6F4F7] px-3 py-3 text-left text-xs font-semibold text-[#07304A] shadow-[2px_0_3px_rgba(7,48,74,0.06)]">SKU</th>
+                    {historyQuery.data.dates.map((date) => (
+                      <th key={date.date} className="sticky top-0 z-30 min-w-[78px] border-b border-r border-[#D8E7EB] bg-[#F4FAFC] px-2 py-3 text-center text-xs font-semibold text-[#315563]">
+                        <span className="block">{formatJakartaDayLabel(date.date)}</span>
+                        {date.isToday && <span className="mt-0.5 block text-[10px] font-bold text-[#087E8B]">Hari ini</span>}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((item: any) => (
+                    <tr key={item.itemId} className="hover:bg-[#F8FCFD]">
+                      <td className="sticky left-0 z-20 w-[178px] min-w-[178px] border-b border-r border-[#D8E7EB] bg-white px-3 py-3 shadow-[2px_0_3px_rgba(7,48,74,0.04)]">
+                        <span className="block truncate font-semibold text-[#07304A]" title={item.name}>{item.name}</span>
+                        <span className="mt-0.5 block text-[10px] text-[#55727C]">{item.unit}</span>
+                      </td>
+                      <td className="sticky left-[178px] z-20 w-[126px] min-w-[126px] border-b border-r border-[#D8E7EB] bg-white px-3 py-3 text-xs text-[#55727C] shadow-[2px_0_3px_rgba(7,48,74,0.04)]">
+                        <span className="block truncate" title={item.sku ?? ""}>{item.sku || "—"}</span>
+                      </td>
+                      {historyQuery.data.dates.map((date, index) => {
+                        const balance = Number(item.balances?.[index] ?? 0);
+                        return (
+                          <td key={date.date} className="min-w-[78px] border-b border-r border-[#D8E7EB] px-2 py-3 text-center tabular-nums">
+                            <span className={balance <= 0 ? "font-semibold text-[#B42318]" : balance <= Number(item.minStock) ? "font-semibold text-[#B76E00]" : "font-medium text-[#07304A]"}>
+                              {formatNumber(balance)}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  {!visibleRows.length && (
+                    <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-[#55727C]">Tidak ada barang yang sesuai dengan filter.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
           {showImport && isAdmin && (
             <div className="mb-6 rounded-2xl border-2 border-[#9CCED8] bg-[#F4FAFC]/45 p-5 shadow-[inset_0_0_0_2px_rgba(255,250,240,0.55)]">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -1958,57 +2013,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
             </div>
           </div>
 
-          <section className="mt-5 overflow-hidden rounded-2xl border border-[#9CCED8] bg-white">
-            <div className="flex flex-col gap-1 border-b border-[#9CCED8]/70 bg-[#F4FAFC] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h3 className="text-sm font-semibold text-[#07304A]">Riwayat saldo harian</h3>
-                <p className="text-xs text-[#55727C]">Saldo akhir setiap hari; hari ini menunjukkan saldo berjalan.</p>
-              </div>
-              <p className="text-[11px] text-[#55727C]">Diperbarui {new Date(historyQuery.data.lastUpdatedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB · Geser tabel ke samping</p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[850px] border-separate border-spacing-0 text-sm">
-                <thead>
-                  <tr>
-                    <th className="sticky left-0 z-30 w-[178px] min-w-[178px] border-b border-r border-[#9CCED8] bg-[#E6F4F7] px-3 py-3 text-left text-xs font-semibold text-[#07304A] shadow-[2px_0_3px_rgba(7,48,74,0.06)]">Nama barang</th>
-                    <th className="sticky left-[178px] z-30 w-[126px] min-w-[126px] border-b border-r border-[#9CCED8] bg-[#E6F4F7] px-3 py-3 text-left text-xs font-semibold text-[#07304A] shadow-[2px_0_3px_rgba(7,48,74,0.06)]">SKU</th>
-                    {historyQuery.data.dates.map((date) => (
-                      <th key={date.date} className="min-w-[78px] border-b border-r border-[#D8E7EB] bg-[#F4FAFC] px-2 py-3 text-center text-xs font-semibold text-[#315563]">
-                        <span className="block">{formatJakartaDayLabel(date.date)}</span>
-                        {date.isToday && <span className="mt-0.5 block text-[10px] font-bold text-[#087E8B]">Hari ini</span>}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleRows.map((item: any) => (
-                    <tr key={item.itemId} className="hover:bg-[#F8FCFD]">
-                      <td className="sticky left-0 z-20 w-[178px] min-w-[178px] border-b border-r border-[#D8E7EB] bg-white px-3 py-3 shadow-[2px_0_3px_rgba(7,48,74,0.04)]">
-                        <span className="block truncate font-semibold text-[#07304A]" title={item.name}>{item.name}</span>
-                        <span className="mt-0.5 block text-[10px] text-[#55727C]">{item.unit}</span>
-                      </td>
-                      <td className="sticky left-[178px] z-20 w-[126px] min-w-[126px] border-b border-r border-[#D8E7EB] bg-white px-3 py-3 text-xs text-[#55727C] shadow-[2px_0_3px_rgba(7,48,74,0.04)]">
-                        <span className="block truncate" title={item.sku ?? ""}>{item.sku || "—"}</span>
-                      </td>
-                      {historyQuery.data.dates.map((date, index) => {
-                        const balance = Number(item.balances?.[index] ?? 0);
-                        return (
-                          <td key={date.date} className="min-w-[78px] border-b border-r border-[#D8E7EB] px-2 py-3 text-center tabular-nums">
-                            <span className={balance <= 0 ? "font-semibold text-[#B42318]" : balance <= Number(item.minStock) ? "font-semibold text-[#B76E00]" : "font-medium text-[#07304A]"}>
-                              {formatNumber(balance)}
-                            </span>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                  {!visibleRows.length && (
-                    <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-[#55727C]">Tidak ada barang yang sesuai dengan filter.</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+
 
           <div className="mt-4 space-y-2">
             {visibleRows.map((row: any) => {
