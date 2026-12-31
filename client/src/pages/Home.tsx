@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { computeMonthlyPivot } from "@shared/monthly-pivot";
 import { importTemplateCsv, validateItemImport, type ImportPreview } from "@shared/item-import";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -1988,7 +1988,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                   const status = quantity <= 0 ? "Kosong" : quantity <= minimum ? "Menipis" : "Aman";
                   const isExpanded = expanded === Number(row.itemId);
                   return (
-                    <>
+                    <Fragment key={row.itemId}>
                       <tr id={"stock-item-" + row.itemId} key={row.itemId} className="group">
                         <td className="sticky left-0 z-20 w-[238px] min-w-[238px] border-b border-r border-slate-100 bg-white px-4 py-2.5 shadow-[2px_0_3px_rgba(7,48,74,0.04)] group-hover:bg-slate-50">
                           <button type="button" aria-expanded={isExpanded} onClick={() => setExpanded(isExpanded ? null : Number(row.itemId))} className="flex w-full min-w-0 items-center gap-2 text-left">
@@ -2026,7 +2026,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   );
                 })}
                 {!visibleRows.length && (
