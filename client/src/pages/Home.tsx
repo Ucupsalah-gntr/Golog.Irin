@@ -476,7 +476,7 @@ export default function Home() {
               <Bell size={17} />
               {unreadNotificationCount > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#FF6500] ring-2 ring-[#FFFFFF]" />}
             </button><button title="Refresh" onClick={refreshAll} className="rounded-xl border border-[#9CCED8] bg-[#FFFFFF] p-2.5 text-slate-500 hover:text-teal-700"><RefreshCw size={17} /></button><div className="hidden rounded-xl border border-[#9CCED8] bg-[#FFFFFF] px-3 py-2 text-right sm:block"><p className="text-xs font-semibold">{profile.name || profile.username || "Akun aktif"}</p><p className="text-[11px] text-slate-500">{isAdmin ? "Kepala gudang" : "Petugas"}</p></div></div></header>
-          <div className={`golog-page mx-auto max-w-[1500px] space-y-6 ${active === "overview" ? "p-0 pb-28 md:p-8 md:pb-8" : "p-5 md:p-8"}`}>
+          <div className={`golog-page mx-auto min-w-0 max-w-[1500px] space-y-6 ${active === "overview" ? "p-0 pb-28 md:p-8 md:pb-8" : active === "stock" ? "px-3 py-4 sm:p-5 md:p-8" : "p-5 md:p-8"}`}>
             {active === "overview" && <Overview dashboard={dashboard.data} isAdmin={isAdmin} onGo={go} report={isAdmin ? monthlyReport.data : null} requests={requests.data ?? []} userName={profile.name || profile.username || "Kepala Gudang"} unreadNotificationCount={unreadNotificationCount} onOpenNotifications={() => setNotificationOpen(true)} />}
             {active === "stock" && <StockView stock={stock} isAdmin={isAdmin} items={items} warehouses={warehouses} onCreateItem={(input: any) => createItem.mutate(input)} busy={createItem.isPending} onImport={(rows: any[]) => importItems.mutateAsync({ rows })} importBusy={importItems.isPending} focusItemId={notificationTarget?.nav === "stock" ? notificationTarget.itemId : undefined} />}
             {active === "inbound" && <InboundView items={items} warehouses={warehouses} onSubmit={(input: any) => createInbound.mutate(input)} busy={createInbound.isPending} />}
@@ -1902,7 +1902,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
         </section>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section className="stock-history-panel min-w-0 w-full max-w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 p-4 sm:p-5">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
@@ -1970,14 +1970,14 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
           </div>
         )}
         {historyQuery.data && (
-          <div className={"max-h-[min(62vh,680px)] touch-pan-x overflow-auto overscroll-x-contain overscroll-y-contain transition-opacity duration-200 " + (historyQuery.isPlaceholderData ? "opacity-60" : "opacity-100")}>
-            <table className="w-full min-w-[820px] border-separate border-spacing-0 text-sm sm:min-w-[1000px]">
+          <div className={"stock-history-scroll max-h-[min(62vh,680px)] w-full min-w-0 touch-pan-x overflow-auto overscroll-x-contain overscroll-y-contain transition-opacity duration-200 " + (historyQuery.isPlaceholderData ? "opacity-60" : "opacity-100")}>
+            <table className="stock-history-table border-separate border-spacing-0 text-sm">
               <thead>
                 <tr>
-                  <th className="sticky left-0 top-0 z-40 w-[184px] min-w-[184px] border-b border-r border-slate-200 bg-slate-100 px-3 py-3 text-left text-xs font-semibold text-slate-600 sm:w-[238px] sm:min-w-[238px] sm:px-4">Nama barang</th>
-                  <th className="sticky left-[184px] top-0 z-40 w-[92px] min-w-[92px] border-b border-r border-slate-200 bg-slate-100 px-2 py-3 text-left text-xs font-semibold text-slate-600 sm:left-[238px] sm:w-[118px] sm:min-w-[118px] sm:px-3">SKU</th>
+                  <th className="stock-history-name-col sticky left-0 top-0 z-40 border-b border-r border-slate-200 bg-slate-100 px-2.5 py-3 text-left text-[11px] font-semibold text-slate-600 sm:px-4 sm:text-xs">Nama barang</th>
+                  <th className="stock-history-sku-col sticky top-0 z-40 border-b border-r border-slate-200 bg-slate-100 px-2 py-3 text-left text-[11px] font-semibold text-slate-600 sm:px-3 sm:text-xs">SKU</th>
                   {historyQuery.data.dates.map((date) => (
-                    <th key={date.date} className={"sticky top-0 z-30 min-w-[76px] border-b border-r border-slate-200 px-1.5 py-3 text-center text-[11px] font-semibold sm:min-w-[86px] sm:px-2 sm:text-xs " + (date.isToday ? "bg-[#E6F4F7] text-[#087E8B]" : "bg-slate-50 text-slate-600")}>
+                    <th key={date.date} className={"stock-history-day-col sticky top-0 z-30 border-b border-r border-slate-200 px-1 py-3 text-center text-[10px] font-semibold sm:px-2 sm:text-xs " + (date.isToday ? "bg-[#E6F4F7] text-[#087E8B]" : "bg-slate-50 text-slate-600")}>
                       <span className="block">{formatJakartaDayLabel(date.date)}</span>
                       {date.isToday && <span className="mt-0.5 block text-[10px] font-bold uppercase tracking-wide text-[#087E8B]">Hari ini</span>}
                     </th>
@@ -1996,25 +1996,25 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                   return (
                     <Fragment key={row.itemId}>
                       <tr id={"stock-item-" + row.itemId} key={row.itemId} className="group">
-                        <td className="sticky left-0 z-20 w-[184px] min-w-[184px] border-b border-r border-slate-100 bg-white px-3 py-2.5 shadow-[2px_0_3px_rgba(7,48,74,0.04)] group-hover:bg-slate-50 sm:w-[238px] sm:min-w-[238px] sm:px-4">
+                        <td className="stock-history-name-col sticky left-0 z-20 border-b border-r border-slate-100 bg-white px-2.5 py-2.5 shadow-[2px_0_3px_rgba(7,48,74,0.04)] group-hover:bg-slate-50 sm:px-4">
                           <button type="button" aria-expanded={isExpanded} onClick={() => setExpanded(isExpanded ? null : Number(row.itemId))} className="flex w-full min-w-0 items-center gap-2 text-left">
                             <span className="min-w-0 flex-1">
-                              <span className="block truncate text-xs font-semibold text-[#07304A] sm:text-[13px]" title={row.name}>{row.name}</span>
-                              <span className="mt-0.5 block truncate text-[10px] text-slate-400">{row.unit} · {sourceWarehouseLabel}</span>
+                              <span className="block line-clamp-2 whitespace-normal break-words text-[11px] font-semibold leading-4 text-[#07304A] sm:text-[13px]" title={row.name}>{row.name}</span>
+                              <span className="mt-1 block line-clamp-2 whitespace-normal break-words text-[9px] leading-3 text-slate-500 sm:text-[10px]">{row.unit} · {sourceWarehouseLabel}</span>
                             </span>
                             <ChevronRight size={15} className={"shrink-0 text-slate-400 transition-transform " + (isExpanded ? "rotate-90" : "")} />
                           </button>
                         </td>
-                        <td className="sticky left-[184px] z-20 w-[92px] min-w-[92px] border-b border-r border-slate-100 bg-white px-2 py-2.5 text-[11px] text-slate-500 shadow-[2px_0_3px_rgba(7,48,74,0.04)] group-hover:bg-slate-50 sm:left-[238px] sm:w-[118px] sm:min-w-[118px] sm:px-3 sm:text-xs">
-                          <span className="block truncate" title={row.sku ?? ""}>{row.sku || "—"}</span>
+                        <td className="stock-history-sku-col sticky z-20 border-b border-r border-slate-100 bg-white px-2 py-2.5 text-[10px] text-slate-600 shadow-[2px_0_3px_rgba(7,48,74,0.04)] group-hover:bg-slate-50 sm:px-3 sm:text-xs">
+                          <span className="block whitespace-normal break-all leading-4" title={row.sku ?? ""}>{row.sku || "—"}</span>
                         </td>
                         {historyQuery.data.dates.map((date, index) => {
                           const balance = Number(row.balances?.[index] ?? 0);
                           const isToday = Boolean(date.isToday);
                           const tone = balance <= 0 ? "text-rose-700" : balance <= minimum ? "text-amber-700" : "text-slate-700";
                           return (
-                            <td key={date.date} className={"min-w-[76px] border-b border-r border-slate-100 px-1.5 py-2.5 text-center tabular-nums sm:min-w-[86px] sm:px-2 " + (isToday ? "bg-[#F0FAFB] " : "bg-white ") + tone}>
-                              <span className={"inline-flex min-w-9 justify-center rounded-md px-1 py-1 text-[11px] sm:min-w-10 sm:px-1.5 sm:text-xs " + (isToday ? "font-bold" : balance <= 0 || balance <= minimum ? "font-semibold" : "font-medium")}>
+                            <td key={date.date} className={"stock-history-day-col border-b border-r border-slate-100 px-1 py-2.5 text-center tabular-nums sm:px-2 " + (isToday ? "bg-[#F0FAFB] " : "bg-white ") + tone}>
+                              <span className={"inline-flex min-w-8 justify-center rounded-md px-1 py-1 text-[10px] sm:min-w-10 sm:px-1.5 sm:text-xs " + (isToday ? "font-bold" : balance <= 0 || balance <= minimum ? "font-semibold" : "font-medium")}>
                                 {formatNumber(balance)}
                               </span>
                             </td>
