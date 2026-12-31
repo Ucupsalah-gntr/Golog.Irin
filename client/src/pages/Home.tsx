@@ -1599,7 +1599,12 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
   const selectedLocation = availableLocations.find((location) => location.key === selectedLocationKey);
   const historyQuery = trpc.dashboard.stockHistory.useQuery(
     { roomId: selectedLocation?.roomId ?? null, startDate: historyStartDate },
-    { enabled: Boolean(selectedLocation), refetchInterval: 30_000 },
+    {
+      enabled: Boolean(selectedLocation),
+      refetchInterval: 30_000,
+      // Keep the previous seven-day snapshot visible while the next range is fetched.
+      placeholderData: (previousData) => previousData,
+    },
   );
   const todayDateKey = getJakartaDateKeyClient();
   const historyEndDate = addJakartaDaysClient(historyStartDate, 6);
@@ -1796,7 +1801,16 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                   <h3 className="text-sm font-semibold text-[#07304A]">Riwayat saldo harian</h3>
                   <p className="text-xs text-[#55727C]">Saldo akhir setiap hari · Hari ini adalah saldo berjalan.</p>
                 </div>
-                <p className="shrink-0 text-[11px] text-[#55727C]">Diperbarui {new Date(historyQuery.data.lastUpdatedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB</p>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[#55727C]" aria-live="polite">
+                  {historyQuery.isPlaceholderData ? (
+                    <>
+                      <RefreshCw size={12} className="animate-spin text-[#087E8B]" />
+                      <span>Memuat periode baru…</span>
+                    </>
+                  ) : (
+                    <>Diperbarui {new Date(historyQuery.data.lastUpdatedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB</>
+                  )}
+                </span>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C8E1E8] bg-white px-2.5 py-2">
                 <div className="min-w-0">
@@ -1813,7 +1827,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                 </div>
               </div>
             </div>
-            <div className="max-h-[min(62vh,620px)] overflow-auto overscroll-contain">
+            <div className={`max-h-[min(62vh,620px)] overflow-auto overscroll-contain transition-opacity duration-200 ${historyQuery.isPlaceholderData ? "opacity-60" : "opacity-100"}`}>
               <table className="w-full min-w-[850px] border-separate border-spacing-0 text-sm">
                 <thead>
                   <tr>
