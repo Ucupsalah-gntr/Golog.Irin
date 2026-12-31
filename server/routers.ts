@@ -6,6 +6,7 @@ import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_
 import { canTransitionRequestStatus, validateApprovedQuantity, validateApprovalStatus } from "../shared/request-rules.ts";
 import { canReuseRequestDayLock, canReuseRequesterDayRoomLock, getJakartaDateKey, isRequestDateWithinWindow } from "../shared/request-day-lock.ts";
 import { calculateStockDifference } from "../shared/stock-reconciliation.ts";
+import { isDateNotInFuture } from "../shared/date-validation.ts";
 import type { ImportItemRow } from "../shared/item-import.ts";
 import {
   ensureCatalog,
@@ -36,6 +37,11 @@ const roleGuard = (role: "admin" | "user") => protectedProcedure.use(({ ctx, nex
   return next();
 });
 const operatorProcedure = roleGuard("user");
+
+const nonFutureDateSchema = z.coerce.date().refine(
+  (date) => isDateNotInFuture(date),
+  { message: "Tanggal kejadian tidak boleh di masa depan." },
+);
 
 function nowNo(prefix: string) {
   return `${prefix}-${getJakartaDateKey().replaceAll("-", "")}-${Date.now().toString().slice(-5)}`;
@@ -363,7 +369,7 @@ export const appRouter = router({
     ).query(({ input }) => getRoomDemandPatterns(input.days)),
   }),
   inbound: router({
-    create: adminProcedure.input(z.object({ itemId: z.number().int(), quantity: z.number().int().positive(), sourceWarehouseId: z.number().int(), occurredAt: z.coerce.date().optional(), notes: z.string().max(500).optional() })).mutation(async ({ input, ctx }) => {
+    create: adminProcedure.input(z.object({ itemId: z.number().int(), quantity: z.number().int().positive(), sourceWarehouseId: z.number().int(), occurredAt: nonFutureDateSchema.optional(), notes: z.string().max(500).optional() })).mutation(async ({ input, ctx }) => {
       const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
       return db.transaction(async (tx) => {
         const itemRows = await tx
@@ -898,7 +904,7 @@ export const appRouter = router({
       const db = await getDb(); if (!db) return [];
       return db.select({ adjustment: stockAdjustments, item: items, room: rooms }).from(stockAdjustments).leftJoin(items, eq(stockAdjustments.itemId, items.id)).leftJoin(rooms, eq(stockAdjustments.roomId, rooms.id)).orderBy(desc(stockAdjustments.createdAt)).limit(100);
     }),
-    applyAdjustment: adminProcedure.input(z.object({ itemId: z.number().int(), roomId: z.number().int().nullable().optional(), adjustmentType: z.enum(["add", "subtract"]), quantity: z.number().int().positive(), physicalQty: z.number().int().min(0), reasonType: z.enum(["forgotten_entry", "holiday_pickup", "damaged", "expired", "emergency", "stocktake", "other"]), reason: z.string().min(10), incidentDate: z.coerce.date() })).mutation(async ({ input, ctx }) => {
+    applyAdjustment: adminProcedure.input(z.object({ itemId: z.number().int(), roomId: z.number().int().nullable().optional(), adjustmentType: z.enum(["add", "subtract"]), quantity: z.number().int().positive(), physicalQty: z.number().int().min(0), reasonType: z.enum(["forgotten_entry", "holiday_pickup", "damaged", "expired", "emergency", "stocktake", "other"]), reason: z.string().min(10), incidentDate: nonFutureDateSchema })).mutation(async ({ input, ctx }) => {
       const db = await getDb(); if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
 
       // Read the balance only after locking the item row. All stock writers
@@ -1005,7 +1011,7 @@ export const appRouter = router({
         physicalQty: z.number().int().min(0),
       })).min(1).max(5000),
       reason: z.string().min(10).max(1000),
-      incidentDate: z.coerce.date(),
+      incidentDate: nonFutureDateSchema,
     })).mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) {

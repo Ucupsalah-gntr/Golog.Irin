@@ -28,7 +28,7 @@ export const usersRouter = router({
     if (!ENV.supabaseUrl || !ENV.supabaseSecretKey) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: "Pembuatan akun belum dikonfigurasi. Admin perlu mengisi SUPABASE_SECRET_KEY pada environment server Vercel.",
+        message: "Pembuatan akun belum dikonfigurasi. Admin perlu mengisi SUPABASE_SECRET_KEY atau SUPABASE_SERVICE_ROLE_KEY pada environment server Vercel.",
       });
     }
 
