@@ -2549,7 +2549,7 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
             const selectedItem = items.find((item: any) => Number(item.id) === Number(line.itemId));
             const warehouseQty = Number(selectedItem?.warehouseStockQty ?? 0);
             const exceeds = Boolean(selectedItem && Number(line.requestedQty) > warehouseQty);
-            return <div key={index} className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            return <div key={index} className="relative z-0 min-w-0 overflow-visible rounded-xl border border-slate-200 bg-slate-50/70 p-3 focus-within:z-30">
               <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_104px_36px]">
                 <SearchableChoice
                   ariaLabel={`Barang permintaan baris ${index + 1}`}
