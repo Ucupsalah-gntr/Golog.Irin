@@ -65,6 +65,19 @@ function formatDate(value: unknown) {
 function getJakartaDateKeyClient(value = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(value);
 }
+function addJakartaDaysClient(dateKey: string, days: number) {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+function formatJakartaDayLabel(dateKey: string) {
+  return new Date(`${dateKey}T12:00:00+07:00`).toLocaleDateString("id-ID", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    timeZone: "Asia/Jakarta",
+  });
+}
 function getJakartaMonthKeyClient(value = new Date()) {
   return getJakartaDateKeyClient(value).slice(0, 7);
 }
@@ -1579,8 +1592,18 @@ function MobileUserOverview({
 }
 
 function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onImport, importBusy, focusItemId }: any) {
-  const [showRoomStocks, setShowRoomStocks] = useState(false);
-  const roomStocksQuery = trpc.dashboard.roomStocks.useQuery(undefined, { enabled: isAdmin && showRoomStocks });
+  const [selectedLocationKey, setSelectedLocationKey] = useState(isAdmin ? "warehouse" : "");
+  const [historyStartDate, setHistoryStartDate] = useState(() => addJakartaDaysClient(getJakartaDateKeyClient(), -6));
+  const stockLocationsQuery = trpc.dashboard.stockLocations.useQuery();
+  const availableLocations = stockLocationsQuery.data ?? [];
+  const selectedLocation = availableLocations.find((location) => location.key === selectedLocationKey);
+  const historyQuery = trpc.dashboard.stockHistory.useQuery(
+    { roomId: selectedLocation?.roomId ?? null, startDate: historyStartDate },
+    { enabled: Boolean(selectedLocation), refetchInterval: 30_000 },
+  );
+  const todayDateKey = getJakartaDateKeyClient();
+  const historyEndDate = addJakartaDaysClient(historyStartDate, 6);
+  const canMoveToNextHistoryPage = addJakartaDaysClient(historyStartDate, 13) <= todayDateKey;
   const [show, setShow] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -1621,7 +1644,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     URL.revokeObjectURL(url);
   }
 
-  const rows = Array.isArray(stock) ? stock : [];
+  const rows = Array.isArray(historyQuery.data?.rows) ? historyQuery.data.rows : [];
   const itemById = useMemo(
     () => new Map<number, any>((Array.isArray(items) ? items : []).map((item: any) => [Number(item.id), item])),
     [items],
@@ -1688,6 +1711,16 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
   const openingStockTotal = preview?.rows.reduce((sum, row) => sum + row.initialStockQty, 0) ?? 0;
 
   useEffect(() => {
+    if (!availableLocations.length) return;
+    if (!availableLocations.some((location) => location.key === selectedLocationKey)) {
+      const defaultLocation = isAdmin
+        ? availableLocations.find((location) => location.key === "warehouse") ?? availableLocations[0]
+        : availableLocations[0];
+      setSelectedLocationKey(defaultLocation.key);
+    }
+  }, [availableLocations, isAdmin, selectedLocationKey]);
+
+  useEffect(() => {
     setVisibleCount(50);
   }, [search, statusFilter, warehouseFilter, sortBy]);
 
@@ -1710,16 +1743,14 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
           <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
             <div className="max-w-2xl">
               <p className="golog-kicker">Inventory workspace</p>
-              <CardTitle className="mt-1">{isAdmin && showRoomStocks ? "Monitoring Stok Ruangan" : isAdmin ? "Stok Gudang Pusat" : "Stok Ruangan"}</CardTitle>
+              <CardTitle className="mt-1">Stok Barang · {selectedLocation?.name ?? (isAdmin ? "Gudang Pusat" : "Ruangan")}</CardTitle>
               <p className="mt-2 text-sm leading-6 text-[#315563]">
-                {isAdmin && showRoomStocks ? "Pantau saldo BMHP seluruh ruangan secara terpusat. Tampilan ini hanya untuk pemantauan." : isAdmin ? "Pantau saldo BMHP Gudang Pusat dan prioritaskan barang yang sudah menyentuh batas minimum." : "Pantau saldo BMHP yang tersedia di ruangan Anda sebelum membuat permintaan baru."}
+                Pantau saldo BMHP saat ini dan bandingkan perubahan saldo harian pada lokasi yang dipilih.
               </p>
             </div>
 
             {isAdmin && (
               <div className="flex flex-wrap gap-2">
-                <Button variant={showRoomStocks ? "default" : "outline"} onClick={() => setShowRoomStocks(!showRoomStocks)}>{showRoomStocks ? "Kembali ke stok gudang" : "Monitoring stok ruangan"}</Button>
-                {!showRoomStocks && <>
                 <Button variant="outline" onClick={() => setShowImport(!showImport)}>
                   <Upload size={16} className="mr-2" />
                   {showImport ? "Tutup impor" : "Impor Excel"}
@@ -1728,27 +1759,49 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                   <PackagePlus size={16} className="mr-2" />
                   {show ? "Tutup form" : "Tambah barang"}
                 </Button>
-                </>}
               </div>
             )}
           </div>
         </CardHeader>
 
         <CardContent className="pt-5">
-          {isAdmin && showRoomStocks ? (
-            <div className="space-y-4">
-              {roomStocksQuery.isLoading ? <div className="rounded-xl border p-6 text-sm text-slate-500">Memuat stok seluruh ruangan…</div> : roomStocksQuery.isError ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">Gagal memuat stok ruangan. <Button size="sm" variant="outline" onClick={() => roomStocksQuery.refetch()}>Coba lagi</Button></div> : <>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-xl border bg-slate-50 p-4"><p className="text-xs text-slate-500">Ruangan aktif</p><p className="mt-1 text-2xl font-bold">{roomStocksQuery.data?.length ?? 0}</p></div>
-                  <div className="rounded-xl border bg-amber-50 p-4"><p className="text-xs text-amber-700">Stok menipis</p><p className="mt-1 text-2xl font-bold">{roomStocksQuery.data?.reduce((n, room) => n + room.stock.filter((x) => Number(x.movementQty) > 0 && Number(x.movementQty) <= Number(x.minStock)).length, 0) ?? 0}</p></div>
-                  <div className="rounded-xl border bg-rose-50 p-4"><p className="text-xs text-rose-700">Stok kosong</p><p className="mt-1 text-2xl font-bold">{roomStocksQuery.data?.reduce((n, room) => n + room.stock.filter((x) => Number(x.movementQty) <= 0).length, 0) ?? 0}</p></div>
-                </div>
-                {(roomStocksQuery.data ?? []).map((room) => <div key={room.id} className="overflow-hidden rounded-xl border border-slate-200"><div className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50 px-4 py-3"><div><p className="font-semibold text-slate-800">{room.name}</p><p className="text-xs text-slate-500">{room.code} · {room.stock.filter((x) => Number(x.movementQty) > 0).length} barang tersedia</p></div><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">{room.stock.length} SKU terpantau</span></div><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-sm"><thead className="bg-white text-left text-xs text-slate-500"><tr><th className="px-4 py-3">Barang</th><th className="px-4 py-3">SKU</th><th className="px-4 py-3 text-right">Saldo</th><th className="px-4 py-3">Status</th></tr></thead><tbody className="divide-y">{room.stock.filter((x) => Number(x.movementQty) > 0 || Number(x.minStock) > 0).map((item) => { const qty=Number(item.movementQty); const status=qty<=0?"Kosong":qty<=Number(item.minStock)?"Menipis":"Aman"; return <tr key={item.itemId}><td className="px-4 py-3 font-medium">{item.name}</td><td className="px-4 py-3 text-slate-500">{item.sku}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{qty} {item.unit}</td><td className="px-4 py-3"><span className={status==="Kosong"?"rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700":status==="Menipis"?"rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700":"rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700"}>{status}</span></td></tr>; })}</tbody></table></div></div>)}
-                {!roomStocksQuery.data?.length && <div className="rounded-xl border p-6 text-center text-sm text-slate-500">Belum ada ruangan aktif.</div>}
-              </>}
+          <div className="mb-5 grid gap-3 rounded-2xl border border-[#9CCED8] bg-[#F4FAFC]/55 p-3 sm:p-4 lg:grid-cols-[minmax(240px,1fr)_auto] lg:items-end">
+            <div className="min-w-0">
+              <label htmlFor="stock-location-select" className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.1em] text-[#55727C]">Lokasi stok</label>
+              <select
+                id="stock-location-select"
+                value={selectedLocationKey}
+                onChange={(event) => setSelectedLocationKey(event.target.value)}
+                disabled={stockLocationsQuery.isLoading || !availableLocations.length}
+                className="h-11 w-full rounded-lg border border-[#9CCED8] bg-white px-3 text-sm font-semibold text-[#07304A] disabled:opacity-60"
+              >
+                {availableLocations.map((location) => (
+                  <option key={location.key} value={location.key}>{location.name}{location.code ? ` · ${location.code}` : ""}</option>
+                ))}
+              </select>
+              {!isAdmin && <p className="mt-1.5 text-xs text-[#55727C]">Pilihan lokasi mengikuti akses ruangan akun Anda.</p>}
             </div>
-          ) : <>
-
+            <div className="min-w-0">
+              <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-[#55727C]">Riwayat saldo · 7 hari</p>
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari sebelumnya" onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, -7))}>
+                  <span aria-hidden="true">←</span>
+                </Button>
+                <div className="min-w-[190px] flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 py-2 text-center text-xs font-semibold text-[#07304A]">
+                  {formatDate(historyStartDate)} – {formatDate(historyEndDate)}
+                </div>
+                <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari berikutnya" disabled={!canMoveToNextHistoryPage} onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, 7))}>
+                  <span aria-hidden="true">→</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+          {stockLocationsQuery.isLoading && <div className="rounded-xl border border-[#9CCED8] p-5 text-sm text-[#315563]">Memuat pilihan lokasi…</div>}
+          {stockLocationsQuery.isError && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">Gagal memuat daftar lokasi. <Button size="sm" variant="outline" onClick={() => stockLocationsQuery.refetch()}>Coba lagi</Button></div>}
+          {!stockLocationsQuery.isLoading && !stockLocationsQuery.isError && !availableLocations.length && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">Tidak ada lokasi aktif yang dapat diakses akun ini.</div>}
+          {selectedLocation && historyQuery.isLoading && <div className="rounded-xl border border-[#9CCED8] p-5 text-sm text-[#315563]">Memuat saldo dan riwayat tujuh hari…</div>}
+          {selectedLocation && historyQuery.isError && <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">Gagal memuat riwayat saldo. <Button size="sm" variant="outline" onClick={() => historyQuery.refetch()}>Coba lagi</Button></div>}
+          {historyQuery.data && <>
           {showImport && isAdmin && (
             <div className="mb-6 rounded-2xl border-2 border-[#9CCED8] bg-[#F4FAFC]/45 p-5 shadow-[inset_0_0_0_2px_rgba(255,250,240,0.55)]">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -1904,6 +1957,58 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
               )}
             </div>
           </div>
+
+          <section className="mt-5 overflow-hidden rounded-2xl border border-[#9CCED8] bg-white">
+            <div className="flex flex-col gap-1 border-b border-[#9CCED8]/70 bg-[#F4FAFC] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-[#07304A]">Riwayat saldo harian</h3>
+                <p className="text-xs text-[#55727C]">Saldo akhir setiap hari; hari ini menunjukkan saldo berjalan.</p>
+              </div>
+              <p className="text-[11px] text-[#55727C]">Diperbarui {new Date(historyQuery.data.lastUpdatedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB · Geser tabel ke samping</p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[850px] border-separate border-spacing-0 text-sm">
+                <thead>
+                  <tr>
+                    <th className="sticky left-0 z-30 w-[178px] min-w-[178px] border-b border-r border-[#9CCED8] bg-[#E6F4F7] px-3 py-3 text-left text-xs font-semibold text-[#07304A] shadow-[2px_0_3px_rgba(7,48,74,0.06)]">Nama barang</th>
+                    <th className="sticky left-[178px] z-30 w-[126px] min-w-[126px] border-b border-r border-[#9CCED8] bg-[#E6F4F7] px-3 py-3 text-left text-xs font-semibold text-[#07304A] shadow-[2px_0_3px_rgba(7,48,74,0.06)]">SKU</th>
+                    {historyQuery.data.dates.map((date) => (
+                      <th key={date.date} className="min-w-[78px] border-b border-r border-[#D8E7EB] bg-[#F4FAFC] px-2 py-3 text-center text-xs font-semibold text-[#315563]">
+                        <span className="block">{formatJakartaDayLabel(date.date)}</span>
+                        {date.isToday && <span className="mt-0.5 block text-[10px] font-bold text-[#087E8B]">Hari ini</span>}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.map((item: any) => (
+                    <tr key={item.itemId} className="hover:bg-[#F8FCFD]">
+                      <td className="sticky left-0 z-20 w-[178px] min-w-[178px] border-b border-r border-[#D8E7EB] bg-white px-3 py-3 shadow-[2px_0_3px_rgba(7,48,74,0.04)]">
+                        <span className="block truncate font-semibold text-[#07304A]" title={item.name}>{item.name}</span>
+                        <span className="mt-0.5 block text-[10px] text-[#55727C]">{item.unit}</span>
+                      </td>
+                      <td className="sticky left-[178px] z-20 w-[126px] min-w-[126px] border-b border-r border-[#D8E7EB] bg-white px-3 py-3 text-xs text-[#55727C] shadow-[2px_0_3px_rgba(7,48,74,0.04)]">
+                        <span className="block truncate" title={item.sku ?? ""}>{item.sku || "—"}</span>
+                      </td>
+                      {historyQuery.data.dates.map((date, index) => {
+                        const balance = Number(item.balances?.[index] ?? 0);
+                        return (
+                          <td key={date.date} className="min-w-[78px] border-b border-r border-[#D8E7EB] px-2 py-3 text-center tabular-nums">
+                            <span className={balance <= 0 ? "font-semibold text-[#B42318]" : balance <= Number(item.minStock) ? "font-semibold text-[#B76E00]" : "font-medium text-[#07304A]"}>
+                              {formatNumber(balance)}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  {!visibleRows.length && (
+                    <tr><td colSpan={9} className="px-4 py-8 text-center text-sm text-[#55727C]">Tidak ada barang yang sesuai dengan filter.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
           <div className="mt-4 space-y-2">
             {visibleRows.map((row: any) => {
