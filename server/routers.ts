@@ -380,7 +380,7 @@ export const appRouter = router({
     stockHistory: protectedProcedure.input(
       z.object({
         roomId: z.number().int().positive().nullable(),
-        startDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+        startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       }),
     ).query(async ({ input, ctx }) => {
       const db = await getDb();
@@ -432,13 +432,13 @@ export const appRouter = router({
       const historyRows = await db
         .select({
           itemId: stockMovements.itemId,
-          day0: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[0]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
-          day1: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[1]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
-          day2: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[2]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
-          day3: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[3]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
-          day4: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[4]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
-          day5: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[5]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
-          day6: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[6]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+          day0: sql<number>`COALESCE(SUM(CASE WHEN ${stockMovements.occurredAt} < ${cutoffs[0]} THEN ${stockMovements.quantity} ELSE 0 END), 0)`,
+          day1: sql<number>`COALESCE(SUM(CASE WHEN ${stockMovements.occurredAt} < ${cutoffs[1]} THEN ${stockMovements.quantity} ELSE 0 END), 0)`,
+          day2: sql<number>`COALESCE(SUM(CASE WHEN ${stockMovements.occurredAt} < ${cutoffs[2]} THEN ${stockMovements.quantity} ELSE 0 END), 0)`,
+          day3: sql<number>`COALESCE(SUM(CASE WHEN ${stockMovements.occurredAt} < ${cutoffs[3]} THEN ${stockMovements.quantity} ELSE 0 END), 0)`,
+          day4: sql<number>`COALESCE(SUM(CASE WHEN ${stockMovements.occurredAt} < ${cutoffs[4]} THEN ${stockMovements.quantity} ELSE 0 END), 0)`,
+          day5: sql<number>`COALESCE(SUM(CASE WHEN ${stockMovements.occurredAt} < ${cutoffs[5]} THEN ${stockMovements.quantity} ELSE 0 END), 0)`,
+          day6: sql<number>`COALESCE(SUM(CASE WHEN ${stockMovements.occurredAt} < ${cutoffs[6]} THEN ${stockMovements.quantity} ELSE 0 END), 0)`,
         })
         .from(stockMovements)
         .where(and(locationFilter, lt(stockMovements.occurredAt, cutoffs[6])))
