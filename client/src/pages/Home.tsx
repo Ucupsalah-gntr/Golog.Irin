@@ -1633,14 +1633,13 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
       .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), "id")),
     [warehouses],
   );
-  const normalizedSearch = search.trim().toLowerCase();
+  const normalizedSearch = search.trim();
 
   const filtered = useMemo(() => rows.filter((row: any) => {
     const quantity = Number(row.movementQty);
     const minimum = Number(row.minStock);
     const sourceItem = itemById.get(Number(row.itemId));
     const sourceWarehouseId = sourceItem?.sourceWarehouseId == null ? null : Number(sourceItem.sourceWarehouseId);
-    const sourceWarehouse = sourceWarehouseId == null ? undefined : warehouseById.get(sourceWarehouseId);
     const isEmpty = quantity <= 0;
     const isLow = quantity > 0 && quantity <= minimum;
     const isSafe = quantity > minimum;
@@ -1652,12 +1651,10 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     const matchesWarehouse = !isAdmin || warehouseFilter === "all"
       || (warehouseFilter === "unassigned" && sourceWarehouseId === null)
       || (sourceWarehouseId !== null && String(sourceWarehouseId) === warehouseFilter);
-    const searchable = [
-      row.name, row.sku, row.unit, sourceWarehouse?.name, sourceWarehouse?.code,
-    ].some((value) => String(value ?? "").toLowerCase().includes(normalizedSearch));
+    const matchesItem = !normalizedSearch || String(row.itemId) === normalizedSearch;
 
-    return matchesStatus && matchesWarehouse && (!normalizedSearch || searchable);
-  }), [rows, itemById, warehouseById, normalizedSearch, statusFilter, warehouseFilter, isAdmin]);
+    return matchesStatus && matchesWarehouse && matchesItem;
+  }), [rows, itemById, normalizedSearch, statusFilter, warehouseFilter, isAdmin]);
 
   const sortedFiltered = useMemo(() => [...filtered].sort((a: any, b: any) => {
     if (sortBy === "stock-asc") {
@@ -1844,9 +1841,15 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                   className="h-11 w-full rounded-lg border border-[#9CCED8] bg-white px-3 pl-10 text-sm text-[#07304A]"
                   options={[
                     { value: "", label: "Semua barang" },
-                    ...Array.from(new Map(rows.map((row: any) => [String(row.name ?? ""), row])).values())
-                      .sort((a: any, b: any) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "id"))
-                      .map((row: any) => ({ value: String(row.name ?? ""), label: `${row.name ?? "Barang"}${row.sku ? " · " + row.sku : ""}` })),
+                    ...Array.from(new Map(rows.map((row: any) => [Number(row.itemId), row])).values())
+                      .sort((a: any, b: any) => {
+                        const nameDiff = String(a.name ?? "").localeCompare(String(b.name ?? ""), "id");
+                        return nameDiff || String(a.sku ?? "").localeCompare(String(b.sku ?? ""), "id");
+                      })
+                      .map((row: any) => ({
+                        value: String(row.itemId),
+                        label: `${row.name ?? "Barang"}${row.sku ? " · " + row.sku : ""}`,
+                      })),
                   ]}
                 />
                 <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#55727C]" />
