@@ -1579,6 +1579,8 @@ function MobileUserOverview({
 }
 
 function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onImport, importBusy, focusItemId }: any) {
+  const [showRoomStocks, setShowRoomStocks] = useState(false);
+  const roomStocksQuery = trpc.dashboard.roomStocks.useQuery(undefined, { enabled: isAdmin && showRoomStocks });
   const [show, setShow] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -1708,16 +1710,16 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
           <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
             <div className="max-w-2xl">
               <p className="golog-kicker">Inventory workspace</p>
-              <CardTitle className="mt-1">{isAdmin ? "Stok Gudang Pusat" : "Stok Ruangan"}</CardTitle>
+              <CardTitle className="mt-1">{isAdmin && showRoomStocks ? "Monitoring Stok Ruangan" : isAdmin ? "Stok Gudang Pusat" : "Stok Ruangan"}</CardTitle>
               <p className="mt-2 text-sm leading-6 text-[#315563]">
-                {isAdmin
-                  ? "Pantau saldo BMHP Gudang Pusat dan prioritaskan barang yang sudah menyentuh batas minimum."
-                  : "Pantau saldo BMHP yang tersedia di ruangan Anda sebelum membuat permintaan baru."}
+                {isAdmin && showRoomStocks ? "Pantau saldo BMHP seluruh ruangan secara terpusat. Tampilan ini hanya untuk pemantauan." : isAdmin ? "Pantau saldo BMHP Gudang Pusat dan prioritaskan barang yang sudah menyentuh batas minimum." : "Pantau saldo BMHP yang tersedia di ruangan Anda sebelum membuat permintaan baru."}
               </p>
             </div>
 
             {isAdmin && (
               <div className="flex flex-wrap gap-2">
+                <Button variant={showRoomStocks ? "default" : "outline"} onClick={() => setShowRoomStocks(!showRoomStocks)}>{showRoomStocks ? "Kembali ke stok gudang" : "Monitoring stok ruangan"}</Button>
+                {!showRoomStocks && <>
                 <Button variant="outline" onClick={() => setShowImport(!showImport)}>
                   <Upload size={16} className="mr-2" />
                   {showImport ? "Tutup impor" : "Impor Excel"}
@@ -1726,12 +1728,27 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                   <PackagePlus size={16} className="mr-2" />
                   {show ? "Tutup form" : "Tambah barang"}
                 </Button>
+                </>}
               </div>
             )}
           </div>
         </CardHeader>
 
         <CardContent className="pt-5">
+          {isAdmin && showRoomStocks ? (
+            <div className="space-y-4">
+              {roomStocksQuery.isLoading ? <div className="rounded-xl border p-6 text-sm text-slate-500">Memuat stok seluruh ruangan…</div> : roomStocksQuery.isError ? <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">Gagal memuat stok ruangan. <Button size="sm" variant="outline" onClick={() => roomStocksQuery.refetch()}>Coba lagi</Button></div> : <>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border bg-slate-50 p-4"><p className="text-xs text-slate-500">Ruangan aktif</p><p className="mt-1 text-2xl font-bold">{roomStocksQuery.data?.length ?? 0}</p></div>
+                  <div className="rounded-xl border bg-amber-50 p-4"><p className="text-xs text-amber-700">Stok menipis</p><p className="mt-1 text-2xl font-bold">{roomStocksQuery.data?.reduce((n, room) => n + room.stock.filter((x) => Number(x.movementQty) > 0 && Number(x.movementQty) <= Number(x.minStock)).length, 0) ?? 0}</p></div>
+                  <div className="rounded-xl border bg-rose-50 p-4"><p className="text-xs text-rose-700">Stok kosong</p><p className="mt-1 text-2xl font-bold">{roomStocksQuery.data?.reduce((n, room) => n + room.stock.filter((x) => Number(x.movementQty) <= 0).length, 0) ?? 0}</p></div>
+                </div>
+                {(roomStocksQuery.data ?? []).map((room) => <div key={room.id} className="overflow-hidden rounded-xl border border-slate-200"><div className="flex flex-wrap items-center justify-between gap-2 border-b bg-slate-50 px-4 py-3"><div><p className="font-semibold text-slate-800">{room.name}</p><p className="text-xs text-slate-500">{room.code} · {room.stock.filter((x) => Number(x.movementQty) > 0).length} barang tersedia</p></div><span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600">{room.stock.length} SKU terpantau</span></div><div className="overflow-x-auto"><table className="w-full min-w-[620px] text-sm"><thead className="bg-white text-left text-xs text-slate-500"><tr><th className="px-4 py-3">Barang</th><th className="px-4 py-3">SKU</th><th className="px-4 py-3 text-right">Saldo</th><th className="px-4 py-3">Status</th></tr></thead><tbody className="divide-y">{room.stock.filter((x) => Number(x.movementQty) > 0 || Number(x.minStock) > 0).map((item) => { const qty=Number(item.movementQty); const status=qty<=0?"Kosong":qty<=Number(item.minStock)?"Menipis":"Aman"; return <tr key={item.itemId}><td className="px-4 py-3 font-medium">{item.name}</td><td className="px-4 py-3 text-slate-500">{item.sku}</td><td className="px-4 py-3 text-right font-semibold tabular-nums">{qty} {item.unit}</td><td className="px-4 py-3"><span className={status==="Kosong"?"rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700":status==="Menipis"?"rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700":"rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700"}>{status}</span></td></tr>; })}</tbody></table></div></div>)}
+                {!roomStocksQuery.data?.length && <div className="rounded-xl border p-6 text-center text-sm text-slate-500">Belum ada ruangan aktif.</div>}
+              </>}
+            </div>
+          ) : <>
+
           {showImport && isAdmin && (
             <div className="mb-6 rounded-2xl border-2 border-[#9CCED8] bg-[#F4FAFC]/45 p-5 shadow-[inset_0_0_0_2px_rgba(255,250,240,0.55)]">
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -1981,6 +1998,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
               Saldo stok adalah informasi pemantauan. Perubahan stok tetap dilakukan melalui <strong>Barang Masuk</strong>, <strong>Permintaan</strong>, atau <strong>Stock Opname</strong> sesuai wewenang.
             </p>
           )}
+          </>}
         </CardContent>
       </Card>
     </div>
