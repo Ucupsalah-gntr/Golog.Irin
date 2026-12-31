@@ -1,5 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import * as XLSX from "xlsx";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { computeMonthlyPivot } from "@shared/monthly-pivot";
 import { importTemplateCsv, validateItemImport, type ImportPreview } from "@shared/item-import";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -101,7 +100,9 @@ function notificationKindIcon(kind: AppNotification["kind"]) {
 }
 
 type ExcelCell = string | number;
-function downloadWorkbook(filename: string, sheets: Array<{ name: string; rows: ExcelCell[][] }>) {
+async function downloadWorkbook(filename: string, sheets: Array<{ name: string; rows: ExcelCell[][] }>) {
+  // Load the spreadsheet engine only when an Admin exports a report.
+  const XLSX = await import("xlsx");
   const workbook = XLSX.utils.book_new();
 
   for (const sheet of sheets) {
@@ -120,7 +121,7 @@ function downloadWorkbook(filename: string, sheets: Array<{ name: string; rows: 
 }
 
 export default function Home() {
-  const { user, loading, isAuthenticated, logout, error: authError } = useAuth();
+  const { loading, isAuthenticated, logout, error: authError } = useAuth();
   const [active, setActive] = useState<NavKey>("overview");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -131,6 +132,7 @@ export default function Home() {
     }
   });
   const [selectedRoom, setSelectedRoom] = useState<number | null>(null);
+  const [requestRoomLock, setRequestRoomLock] = useState<{ roomId: number; requestDate: string } | null>(null);
   const roomInitUserRef = useRef<number | null>(null);
   const [requestLines, setRequestLines] = useState<Line[]>([{ itemId: 0, requestedQty: 1 }]);
   const [reportMonth, setReportMonth] = useState(getJakartaMonthKeyClient());
@@ -141,18 +143,24 @@ export default function Home() {
   const utils = trpc.useUtils();
   const catalog = trpc.catalog.all.useQuery(undefined, { enabled: isAuthenticated });
   const currentUser = trpc.auth.me.useQuery(undefined, { enabled: isAuthenticated });
-  const roomAccess = trpc.system.users.myRooms.useQuery(undefined, { enabled: isAuthenticated && user?.role !== "admin" });
+  // The server-side local profile is the source of truth for role and app identity.
+  // Supabase user_metadata is user-editable and must never decide admin UI access.
+  const profile = currentUser.data;
+  const appUserId = profile?.id ?? null;
+  const roomAccess = trpc.system.users.myRooms.useQuery(undefined, {
+    enabled: isAuthenticated && currentUser.isSuccess && profile?.role !== "admin",
+  });
   const dashboard = trpc.dashboard.summary.useQuery({ roomId: selectedRoom }, { enabled: isAuthenticated });
   const requests = trpc.requests.list.useQuery({}, { enabled: isAuthenticated });
   const todayRoomLocks = trpc.requests.todayLocks.useQuery(undefined, { enabled: isAuthenticated });
-  const adjustments = trpc.adjustments.list.useQuery(undefined, { enabled: isAuthenticated && user?.role === "admin" });
+  const adjustments = trpc.adjustments.list.useQuery(undefined, { enabled: isAuthenticated && currentUser.isSuccess && profile?.role === "admin" });
   const monthlyReport = trpc.reports.monthly.useQuery(
     { month: reportMonth },
-    { enabled: isAuthenticated && user?.role === "admin" && (active === "reports" || active === "overview") },
+    { enabled: isAuthenticated && currentUser.isSuccess && profile?.role === "admin" && (active === "reports" || active === "overview") },
   );
   const roomDemand = trpc.analytics.roomDemand.useQuery(
     { days: roomDemandDays },
-    { enabled: isAuthenticated && user?.role === "admin" && active === "room-demand" },
+    { enabled: isAuthenticated && currentUser.isSuccess && profile?.role === "admin" && active === "room-demand" },
   );
   const createRequest = trpc.requests.create.useMutation({
     onSuccess: () => {
@@ -205,14 +213,14 @@ export default function Home() {
   const items = catalog.data?.items ?? [];
   const warehouses = catalog.data?.warehouses ?? [];
   const stock = dashboard.data?.stock ?? [];
-  const isAdmin = user?.role === "admin";
+  const isAdmin = profile?.role === "admin";
   const visibleNav = nav.filter((item) => !item.adminOnly || isAdmin);
   const accessibleRooms = roomAccess.data?.map((row: any) => row.room) ?? [];
   const roomAccessErrorMessage = roomAccess.error?.message || "Akses ruangan gagal dimuat.";
   const effectiveRooms = isAdmin ? rooms : accessibleRooms;
   const selectedRoomName = effectiveRooms.find((room: any) => room.id === selectedRoom)?.name;
 
-  const notificationStorageKey = user?.id ? `gologirin-notifications-read:${user.id}` : null;
+  const notificationStorageKey = appUserId ? `gologirin-notifications-read:${appUserId}` : null;
 
   useEffect(() => {
     try {
@@ -356,7 +364,11 @@ export default function Home() {
   }, [active, isAdmin]);
 
   useEffect(() => {
-    if (isAdmin || !user?.id) {
+    if (active !== "requests") setRequestRoomLock(null);
+  }, [active]);
+
+  useEffect(() => {
+    if (isAdmin || !appUserId) {
       roomInitUserRef.current = null;
       return;
     }
@@ -366,18 +378,18 @@ export default function Home() {
     const accessIds = accessibleRooms.map((room: any) => Number(room.id));
     if (!accessIds.length) {
       if (selectedRoom !== null) setSelectedRoom(null);
-      roomInitUserRef.current = user.id;
+      roomInitUserRef.current = appUserId;
       return;
     }
 
     // Restore the persisted room only once per user session.
     // Never re-read sessionStorage on every selectedRoom/dashboard change,
     // otherwise a fresh room choice can be immediately overwritten by the old room.
-    if (roomInitUserRef.current !== user.id) {
-      const stored = window.sessionStorage.getItem(`gologirin-active-room:${user.id}`);
+    if (roomInitUserRef.current !== appUserId) {
+      const stored = window.sessionStorage.getItem(`gologirin-active-room:${appUserId}`);
       const storedId = stored ? Number(stored) : null;
       const nextRoomId = storedId && accessIds.includes(storedId) ? storedId : accessIds[0];
-      roomInitUserRef.current = user.id;
+      roomInitUserRef.current = appUserId;
       if (nextRoomId !== selectedRoom) setSelectedRoom(nextRoomId);
       return;
     }
@@ -386,16 +398,17 @@ export default function Home() {
     if (selectedRoom !== null && !accessIds.includes(Number(selectedRoom))) {
       setSelectedRoom(accessIds[0]);
     }
-  }, [isAdmin, roomAccess.data, user?.id, selectedRoom, accessibleRooms.map((room: any) => room.id).join(",")]);
+  }, [isAdmin, roomAccess.data, appUserId, selectedRoom, accessibleRooms.map((room: any) => room.id).join(",")]);
 
   useEffect(() => {
-    if (!isAdmin && user?.id && selectedRoom !== null) {
-      window.sessionStorage.setItem(`gologirin-active-room:${user.id}`, String(selectedRoom));
+    if (!isAdmin && appUserId && selectedRoom !== null) {
+      window.sessionStorage.setItem(`gologirin-active-room:${appUserId}`, String(selectedRoom));
     }
-  }, [isAdmin, selectedRoom, user?.id]);
+  }, [isAdmin, selectedRoom, appUserId]);
 
-  if (loading) return <div className="min-h-screen grid place-items-center bg-[#f4f7f6]"><div className="text-center"><Activity className="mx-auto mb-3 animate-pulse text-teal-600" /><p className="text-sm text-slate-500">Menyiapkan ruang kerja…</p></div></div>;
+  if (loading || (isAuthenticated && currentUser.isLoading)) return <div className="min-h-screen grid place-items-center bg-[#f4f7f6]"><div className="text-center"><Activity className="mx-auto mb-3 animate-pulse text-teal-600" /><p className="text-sm text-slate-500">Memverifikasi profil dan hak akses…</p></div></div>;
   if (!isAuthenticated) return <LoginScreen />;
+  if (!profile) return <div className="min-h-screen grid place-items-center bg-[#f4f7f6] p-6"><div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-6 text-center shadow-sm"><ShieldCheck className="mx-auto mb-3 text-amber-600" size={30} /><h1 className="text-lg font-semibold text-slate-900">Profil akses belum dapat diverifikasi</h1><p className="mt-2 text-sm leading-6 text-slate-600">Sesi Supabase aktif, tetapi server belum menemukan profil akun Golog.Irin yang terhubung. Hubungi admin untuk memeriksa tautan akun, lalu coba kembali.</p><div className="mt-5 flex justify-center gap-2"><Button variant="outline" onClick={() => currentUser.refetch()} disabled={currentUser.isFetching}>Coba lagi</Button><Button onClick={() => logout()}>Keluar</Button></div></div></div>;
 
   function refreshAll() {
     dashboard.refetch();
@@ -414,8 +427,8 @@ export default function Home() {
         <aside id="golog-sidebar" className={`${mobileOpen ? "translate-y-0 opacity-100" : "-translate-y-3 opacity-0 pointer-events-none"} fixed left-3 right-3 top-[76px] z-40 max-h-[calc(100vh-92px)] overflow-y-auto rounded-2xl border border-white/10 golog-sidebar text-white shadow-2xl transition-all duration-200 md:pointer-events-auto md:inset-y-0 md:left-0 md:right-auto md:top-0 md:z-30 md:max-h-none md:w-72 ${sidebarCollapsed ? "md:-translate-x-full" : "md:translate-x-0"} md:translate-y-0 md:overflow-y-auto md:rounded-none md:border-0 md:opacity-100 md:shadow-none`}>
           <div className="flex min-h-full flex-col px-5 py-5 md:h-full md:py-6">
             <div className="flex items-center justify-between border-b border-white/10 pb-6"><div className="flex min-w-0 items-center gap-3"><div className="golog-brand-mark grid h-11 w-11 shrink-0 place-items-center rounded-2xl"><Hospital size={22} /></div><div className="min-w-0"><p className="golog-display text-lg not-italic text-[#FFFFFF]">Golog.Irin</p><p className="text-xs text-[#BAE4F0]/75">Rawat Intensif</p></div></div><div className="flex shrink-0 items-center gap-1"><button type="button" title="Tutup menu" aria-label="Tutup menu" className="grid h-9 w-9 place-items-center rounded-xl text-white/80 transition-colors hover:bg-white/10 hover:text-white md:hidden" onClick={() => setMobileOpen(false)}><X size={18} /></button></div></div>
-            <div className="mt-7 rounded-xl border border-[#BAE4F0]/15 bg-black/10 p-4"><p className="text-[11px] uppercase tracking-[0.18em] text-[#BAE4F0]/60">Sesi aktif</p><p className="mt-1 truncate font-medium">{user?.name || user?.email || "Pengguna"}</p><div className="mt-2 flex items-center gap-2 text-xs text-[#BAE4F0]/70"><ShieldCheck size={14} />{isAdmin ? "Kepala gudang" : "Petugas ruangan"}</div></div>
-            <nav className="mt-8 space-y-1">{visibleNav.map((item) => { const Icon = item.icon; return <button key={item.key} onClick={() => go(item.key)} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm transition ${active === item.key ? "golog-nav-active font-semibold" : "text-[#f5ecd5]/70 hover:bg-white/10 hover:text-white"}`}><Icon size={18} />{item.label}</button>; })}</nav>
+            <div className="mt-7 rounded-xl border border-[#BAE4F0]/15 bg-black/10 p-4"><p className="text-[11px] uppercase tracking-[0.18em] text-[#BAE4F0]/60">Sesi aktif</p><p className="mt-1 truncate font-medium">{profile.name || profile.username || profile.email || "Pengguna"}</p><div className="mt-2 flex items-center gap-2 text-xs text-[#BAE4F0]/70"><ShieldCheck size={14} />{isAdmin ? "Kepala gudang" : "Petugas ruangan"}</div></div>
+            <nav className="mt-8 space-y-1">{visibleNav.map((item) => { const Icon = item.icon; return <button key={item.key} onClick={() => go(item.key)} className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm transition ${active === item.key ? "golog-nav-active font-semibold" : "text-[#f5ecd5]/70 hover:bg-white/10 hover:text-white"}`}><Icon size={18} />{item.label}</button>; })}{isAdmin && <button type="button" onClick={() => { window.location.href = "/akun-ruangan"; }} className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm text-[#f5ecd5]/70 transition hover:bg-white/10 hover:text-white"><Users size={18} />Akun & Ruangan</button>}</nav>
             <div className="mt-auto border-t border-white/10 pt-5"><button onClick={() => logout()} className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-teal-50/70 hover:bg-white/10 hover:text-white"><LogOut size={18} />Keluar</button></div>
           </div>
         </aside>
@@ -440,7 +453,7 @@ export default function Home() {
                 aria-hidden="true"
                 className="object-contain"
               />
-            </button><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Instalasi Rawat Intensif</p><h1 className="text-xl font-semibold tracking-tight">{visibleNav.find((x) => x.key === active)?.label}</h1></div></div><div className="flex items-center gap-2">{!isAdmin && accessibleRooms.length > 0 && <select aria-label="Ruangan aktif" value={selectedRoom ?? ""} onChange={(event) => { const nextRoomId = Number(event.target.value); if (accessibleRooms.some((room: any) => Number(room.id) === nextRoomId)) setSelectedRoom(nextRoomId); }} className="hidden h-10 max-w-[180px] rounded-xl border border-[#9CCED8] bg-[#FFFFFF] px-3 text-sm font-semibold text-[#07304A] outline-none sm:block">{accessibleRooms.map((room: any) => <option key={room.id} value={room.id}>{room.name}</option>)}</select>}<button
+            </button><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Instalasi Rawat Intensif</p><h1 className="text-xl font-semibold tracking-tight">{visibleNav.find((x) => x.key === active)?.label}</h1></div></div><div className="flex items-center gap-2">{!isAdmin && accessibleRooms.length > 0 && <SearchableChoice ariaLabel="Ruangan aktif" value={String(requestRoomLock?.roomId ?? selectedRoom ?? "")} disabled={Boolean(requestRoomLock)} onChange={(rawRoomId) => { const nextRoomId = Number(rawRoomId); if (requestRoomLock && nextRoomId !== requestRoomLock.roomId) { const lockedRoomName = accessibleRooms.find((room: any) => Number(room.id) === requestRoomLock.roomId)?.name || "ruangan lain"; toast.error("Untuk tanggal " + requestRoomLock.requestDate + ", akun ini sudah mengajukan melalui " + lockedRoomName + ". Ruangan tidak dapat diganti."); return; } if (accessibleRooms.some((room: any) => Number(room.id) === nextRoomId)) setSelectedRoom(nextRoomId); }} placeholder="Ruangan aktif" className="hidden h-10 max-w-[180px] rounded-xl border border-[#9CCED8] bg-[#FFFFFF] px-3 text-sm font-semibold text-[#07304A] outline-none disabled:cursor-not-allowed disabled:opacity-70 sm:block" options={accessibleRooms.map((room: any) => ({ value: String(room.id), label: room.name + (requestRoomLock && Number(room.id) === requestRoomLock.roomId ? " · terkunci untuk tanggal ini" : "") }))} />}<button
               type="button"
               title="Notifikasi"
               aria-label="Notifikasi"
@@ -449,12 +462,12 @@ export default function Home() {
             >
               <Bell size={17} />
               {unreadNotificationCount > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#FF6500] ring-2 ring-[#FFFFFF]" />}
-            </button><button title="Refresh" onClick={refreshAll} className="rounded-xl border border-[#9CCED8] bg-[#FFFFFF] p-2.5 text-slate-500 hover:text-teal-700"><RefreshCw size={17} /></button><div className="hidden rounded-xl border border-[#9CCED8] bg-[#FFFFFF] px-3 py-2 text-right sm:block"><p className="text-xs font-semibold">{user?.name || "Akun aktif"}</p><p className="text-[11px] text-slate-500">{isAdmin ? "Kepala gudang" : "Petugas"}</p></div></div></header>
+            </button><button title="Refresh" onClick={refreshAll} className="rounded-xl border border-[#9CCED8] bg-[#FFFFFF] p-2.5 text-slate-500 hover:text-teal-700"><RefreshCw size={17} /></button><div className="hidden rounded-xl border border-[#9CCED8] bg-[#FFFFFF] px-3 py-2 text-right sm:block"><p className="text-xs font-semibold">{profile.name || profile.username || "Akun aktif"}</p><p className="text-[11px] text-slate-500">{isAdmin ? "Kepala gudang" : "Petugas"}</p></div></div></header>
           <div className={`golog-page mx-auto max-w-[1500px] space-y-6 ${active === "overview" ? "p-0 pb-28 md:p-8 md:pb-8" : "p-5 md:p-8"}`}>
-            {active === "overview" && <Overview dashboard={dashboard.data} isAdmin={isAdmin} onGo={go} report={isAdmin ? monthlyReport.data : null} requests={requests.data ?? []} userName={user?.name || user?.username || "Kepala Gudang"} unreadNotificationCount={unreadNotificationCount} onOpenNotifications={() => setNotificationOpen(true)} />}
+            {active === "overview" && <Overview dashboard={dashboard.data} isAdmin={isAdmin} onGo={go} report={isAdmin ? monthlyReport.data : null} requests={requests.data ?? []} userName={profile.name || profile.username || "Kepala Gudang"} unreadNotificationCount={unreadNotificationCount} onOpenNotifications={() => setNotificationOpen(true)} />}
             {active === "stock" && <StockView stock={stock} isAdmin={isAdmin} items={items} warehouses={warehouses} onCreateItem={(input: any) => createItem.mutate(input)} busy={createItem.isPending} onImport={(rows: any[]) => importItems.mutateAsync({ rows })} importBusy={importItems.isPending} focusItemId={notificationTarget?.nav === "stock" ? notificationTarget.itemId : undefined} />}
             {active === "inbound" && <InboundView items={items} warehouses={warehouses} onSubmit={(input: any) => createInbound.mutate(input)} busy={createInbound.isPending} />}
-            {active === "requests" && <RequestsView requests={requests.data ?? []} rooms={rooms} items={items} warehouses={warehouses} isAdmin={isAdmin} currentUserId={currentUser.data?.id} todayRoomLocks={todayRoomLocks.data ?? []} selectedRoom={selectedRoom} selectedRoomName={selectedRoomName} setSelectedRoom={setSelectedRoom} accessibleRooms={accessibleRooms} roomAccessLoading={roomAccess.isLoading} roomAccessError={roomAccessErrorMessage} onRetryRoomAccess={() => roomAccess.refetch()} lines={requestLines} setLines={setRequestLines} total={requestTotal} onCreate={(input: any) => createRequest.mutateAsync(input)} onVerify={(input: any) => verifyRequest.mutateAsync(input)} busy={createRequest.isPending || verifyRequest.isPending} focusRequestId={notificationTarget?.nav === "requests" ? notificationTarget.requestId : undefined} />}
+            {active === "requests" && <RequestsView requests={requests.data ?? []} rooms={rooms} items={items} warehouses={warehouses} isAdmin={isAdmin} currentUserId={currentUser.data?.id} todayRoomLocks={todayRoomLocks.data ?? []} selectedRoom={selectedRoom} selectedRoomName={selectedRoomName} setSelectedRoom={setSelectedRoom} onMineDateLockChange={setRequestRoomLock} accessibleRooms={accessibleRooms} roomAccessLoading={roomAccess.isLoading} roomAccessError={roomAccessErrorMessage} onRetryRoomAccess={() => roomAccess.refetch()} lines={requestLines} setLines={setRequestLines} total={requestTotal} onCreate={(input: any) => createRequest.mutateAsync(input)} onVerify={(input: any) => verifyRequest.mutateAsync(input)} busy={createRequest.isPending || verifyRequest.isPending} focusRequestId={notificationTarget?.nav === "requests" ? notificationTarget.requestId : undefined} />}
             {active === "adjustments" && <AdjustmentsView adjustments={adjustments.data ?? []} items={items} rooms={rooms} onSubmit={(input: any) => createAdjustment.mutate(input)} busy={createAdjustment.isPending} />}
             {active === "stocktake" && <StockOpnameView stock={stock} items={items} onSubmit={(input: any) => createBulkStocktake.mutate(input)} busy={createBulkStocktake.isPending} />}
             {active === "reports" && <ReportsView report={monthlyReport.data} month={reportMonth} onMonthChange={setReportMonth} />}
@@ -1140,7 +1153,6 @@ function Overview({
             return <Card key={item.label} className="border-slate-200/80 shadow-sm"><CardContent className="flex items-start justify-between p-5"><div><p className="text-sm text-slate-500">{item.label}</p><p className="mt-2 text-3xl font-semibold tracking-tight">{formatNumber(item.value)}</p><p className="mt-1 text-xs text-slate-400">{item.hint}</p></div><div className={"rounded-2xl p-3 " + item.tint}><Icon size={20} /></div></CardContent></Card>;
           })}
         </div>
-        {report && <SourceWarehousePivotTable report={report} />}
         <Card className="border-slate-200/80 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between">
             <div><CardTitle>Aktivitas Gudang Pusat</CardTitle><p className="mt-1 text-sm text-slate-500">Pergerakan terakhir di Gudang Pusat.</p></div>
@@ -1239,67 +1251,23 @@ function MobileAdminOverview({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onGo("stock")}
-          className="flex w-full items-center gap-3 rounded-2xl bg-[#BAE4F0] px-4 py-3.5 text-left shadow-inner ring-1 ring-slate-200/70"
-        >
-          <Search size={21} className="text-[#42566d]" />
-          <span className="text-sm text-slate-500">Cari SKU atau nama barang</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onGo("requests")}
-          className="flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-[#FFFFFF] px-4 py-3.5 text-left shadow-sm"
-        >
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-100 text-amber-700"><ClipboardCheck size={18} /></div>
-            <div>
-              <p className="text-xs font-semibold text-amber-800">{pendingRequests.length} Permintaan menunggu</p>
-              <p className="mt-0.5 text-[11px] text-amber-700/80">Perlu ditinjau Kepala Gudang</p>
-            </div>
+        <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[#07304A]">Akses cepat</h2>
+            <span className="text-[11px] text-slate-400">Operasional gudang</span>
           </div>
-          <span className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-800">Review</span>
-        </button>
-
-        <div className="rounded-[1.8rem] bg-[#0091B9] p-5 text-white shadow-[0_18px_45px_rgba(13,184,137,0.24)]">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-[20px] font-semibold tracking-tight">Aksi Gudang</p>
-              <p className="mt-1 text-sm text-emerald-50/90">Akses cepat ke pekerjaan gudang utama.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onGo("stocktake")}
-              className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/20 transition hover:bg-white/20"
-              aria-label="Buka stock opname"
-            >
-              <ClipboardType size={25} />
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" onClick={() => onGo("inbound")} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl bg-emerald-50 px-2 py-3 text-center text-xs font-semibold text-emerald-800">
+              <ArrowDownToLine size={20} />Barang Masuk
+            </button>
+            <button type="button" onClick={() => onGo("requests")} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl bg-sky-50 px-2 py-3 text-center text-xs font-semibold text-sky-800">
+              <Truck size={20} />Distribusi
+            </button>
+            <button type="button" onClick={() => onGo("stocktake")} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl bg-violet-50 px-2 py-3 text-center text-xs font-semibold text-violet-800">
+              <ClipboardType size={20} />Stock Opname
             </button>
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => onGo("inbound")}
-            className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70"
-          >
-            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-emerald-50 text-emerald-600"><ArrowDownToLine size={22} /></div>
-            <p className="mt-3 text-sm font-semibold text-[#07304A]">Barang Masuk</p>
-            <p className="mt-1 text-xs text-slate-400">Catat penerimaan</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => onGo("requests")}
-            className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70"
-          >
-            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-orange-50 text-orange-500"><Truck size={22} /></div>
-            <p className="mt-3 text-sm font-semibold text-[#07304A]">Distribusi</p>
-            <p className="mt-1 text-xs text-slate-400">Kelola permintaan</p>
-          </button>
-        </div>
+        </section>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
@@ -1322,7 +1290,7 @@ function MobileAdminOverview({
             </button>
           </div>
           <div className="space-y-3">
-            {pendingRequests.slice(0, 3).map((row: any) => {
+            {pendingRequests.slice(0, 2).map((row: any) => {
               const priority = row.request.priority;
               const priorityClass =
                 priority === "darurat"
@@ -1366,7 +1334,7 @@ function MobileAdminOverview({
             <button type="button" onClick={() => onGo("reports")} className="text-xs font-bold text-emerald-600">See all</button>
           </div>
           <div className="space-y-2.5">
-            {(dashboard?.recent ?? []).slice(0, 5).map((row: any) => {
+            {(dashboard?.recent ?? []).slice(0, 3).map((row: any) => {
               const positive = Number(row.movement.quantity) >= 0;
               return (
                 <button
@@ -1488,22 +1456,6 @@ function MobileUserOverview({
           </button>
         </div>
 
-        <button type="button" onClick={() => onGo("stock")} className="flex w-full items-center gap-3 rounded-2xl bg-[#BAE4F0] px-4 py-3.5 text-left shadow-inner ring-1 ring-slate-200/70">
-          <Search size={21} className="text-[#42566d]" />
-          <span className="text-sm text-slate-500">Cari SKU atau nama barang di ruangan</span>
-        </button>
-
-        <button type="button" onClick={() => onGo("requests")} className="flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-[#FFFFFF] px-4 py-3.5 text-left shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-100 text-amber-700"><ClipboardCheck size={18} /></div>
-            <div>
-              <p className="text-xs font-semibold text-amber-800">{pendingRequests.length} Permintaan menunggu</p>
-              <p className="mt-0.5 text-[11px] text-amber-700/80">{pendingRequests.length ? "Menunggu verifikasi Kepala Gudang" : "Tidak ada permintaan yang tertunda"}</p>
-            </div>
-          </div>
-          <span className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-800">Lihat</span>
-        </button>
-
         <div className="rounded-[1.8rem] bg-[#0091B9] p-5 text-white shadow-[0_18px_45px_rgba(13,184,137,0.24)]">
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -1524,8 +1476,8 @@ function MobileUserOverview({
           </button>
           <button type="button" onClick={() => onGo("requests")} className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70">
             <div className="grid h-11 w-11 place-items-center rounded-2xl bg-orange-50 text-orange-500"><ClipboardList size={22} /></div>
-            <p className="mt-3 text-sm font-semibold text-[#07304A]">Permintaan</p>
-            <p className="mt-1 text-xs text-slate-400">Ajukan kebutuhan</p>
+            <p className="mt-3 text-sm font-semibold text-[#07304A]">Riwayat Permintaan</p>
+            <p className="mt-1 text-xs text-slate-400">Lihat status pengajuan</p>
           </button>
         </div>
 
@@ -1548,7 +1500,7 @@ function MobileUserOverview({
             <button type="button" onClick={() => onGo("requests")} className="text-xs font-bold text-emerald-600">Lihat semua</button>
           </div>
           <div className="space-y-3">
-            {requests.slice(0, 3).map((row: any) => (
+            {requests.slice(0, 2).map((row: any) => (
               <button key={row.request.id} type="button" onClick={() => onGo("requests")} className="w-full rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-slate-500">{statusLabel(row.request.status)}</span>
@@ -1578,7 +1530,7 @@ function MobileUserOverview({
             <button type="button" onClick={() => onGo("stock")} className="text-xs font-bold text-emerald-600">Cek stok</button>
           </div>
           <div className="space-y-2.5">
-            {(dashboard?.recent ?? []).slice(0, 5).map((row: any) => {
+            {(dashboard?.recent ?? []).slice(0, 3).map((row: any) => {
               const positive = Number(row.movement.quantity) >= 0;
               return (
                 <button key={row.movement.id} type="button" onClick={() => onGo("stock")} className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-3.5 py-3 shadow-sm ring-1 ring-slate-200/70">
@@ -1642,6 +1594,8 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
   async function handleImportFile(file: File) {
     setFileName(file.name);
     try {
+      // Load the spreadsheet parser only when an Admin imports an Excel file.
+      const XLSX = await import("xlsx");
       const data = await file.arrayBuffer();
       const workbook = XLSX.read(data, { type: "array" });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -1682,14 +1636,13 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
       .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), "id")),
     [warehouses],
   );
-  const normalizedSearch = search.trim().toLowerCase();
+  const normalizedSearch = search.trim();
 
   const filtered = useMemo(() => rows.filter((row: any) => {
     const quantity = Number(row.movementQty);
     const minimum = Number(row.minStock);
     const sourceItem = itemById.get(Number(row.itemId));
     const sourceWarehouseId = sourceItem?.sourceWarehouseId == null ? null : Number(sourceItem.sourceWarehouseId);
-    const sourceWarehouse = sourceWarehouseId == null ? undefined : warehouseById.get(sourceWarehouseId);
     const isEmpty = quantity <= 0;
     const isLow = quantity > 0 && quantity <= minimum;
     const isSafe = quantity > minimum;
@@ -1701,12 +1654,10 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     const matchesWarehouse = !isAdmin || warehouseFilter === "all"
       || (warehouseFilter === "unassigned" && sourceWarehouseId === null)
       || (sourceWarehouseId !== null && String(sourceWarehouseId) === warehouseFilter);
-    const searchable = [
-      row.name, row.sku, row.unit, sourceWarehouse?.name, sourceWarehouse?.code,
-    ].some((value) => String(value ?? "").toLowerCase().includes(normalizedSearch));
+    const matchesItem = !normalizedSearch || String(row.itemId) === normalizedSearch;
 
-    return matchesStatus && matchesWarehouse && (!normalizedSearch || searchable);
-  }), [rows, itemById, warehouseById, normalizedSearch, statusFilter, warehouseFilter, isAdmin]);
+    return matchesStatus && matchesWarehouse && matchesItem;
+  }), [rows, itemById, normalizedSearch, statusFilter, warehouseFilter, isAdmin]);
 
   const sortedFiltered = useMemo(() => [...filtered].sort((a: any, b: any) => {
     if (sortBy === "stock-asc") {
@@ -1754,7 +1705,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
 
   return (
     <div className="space-y-5">
-      <Card className="overflow-hidden">
+      <Card className="overflow-visible">
         <CardHeader className="border-b border-[#9CCED8]/60 pb-5">
           <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
             <div className="max-w-2xl">
@@ -1884,24 +1835,39 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
 
           <div className="mt-5 rounded-2xl border border-[#9CCED8] bg-[#F4FAFC]/55 p-3 sm:p-4">
             <div className="flex flex-col gap-3 lg:flex-row">
-              <div className="relative min-w-0 flex-1">
-                <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#55727C]" />
-                <Input
+              <div className="relative z-20 min-w-0 flex-1">
+                <SearchableChoice
+                  ariaLabel="Cari barang pada daftar stok"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama barang, SKU, atau gudang sumber…"
-                  className="h-11 border-[#9CCED8] bg-white pl-10"
-                  aria-label="Cari stok"
+                  onChange={setSearch}
+                  placeholder="Klik untuk pilih barang atau ketik nama/SKU…"
+                  className="h-11 w-full rounded-lg border border-[#9CCED8] bg-white px-3 pl-10 text-sm text-[#07304A]"
+                  options={[
+                    { value: "", label: "Semua barang" },
+                    ...Array.from(new Map(rows.map((row: any) => [Number(row.itemId), row])).values())
+                      .sort((a: any, b: any) => {
+                        const nameDiff = String(a.name ?? "").localeCompare(String(b.name ?? ""), "id");
+                        return nameDiff || String(a.sku ?? "").localeCompare(String(b.sku ?? ""), "id");
+                      })
+                      .map((row: any) => ({
+                        value: String(row.itemId),
+                        label: `${row.name ?? "Barang"}${row.sku ? " · " + row.sku : ""}`,
+                      })),
+                  ]}
                 />
+                <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#55727C]" />
               </div>
               {isAdmin && (
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="sr-only" htmlFor="stock-warehouse-filter">Gudang sumber</label>
-                  <select id="stock-warehouse-filter" value={warehouseFilter} onChange={(e) => setWarehouseFilter(e.target.value)} className="h-11 min-w-40 flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 text-sm text-[#07304A] sm:flex-none">
-                    <option value="all">Semua gudang sumber</option>
-                    {sourceWarehouses.map((warehouse: any) => <option key={warehouse.id} value={String(warehouse.id)}>{warehouse.name}</option>)}
-                    <option value="unassigned">Belum ditetapkan</option>
-                  </select>
+                  <SearchableChoice
+                    ariaLabel="Filter gudang sumber stok"
+                    value={warehouseFilter}
+                    onChange={setWarehouseFilter}
+                    placeholder="Cari gudang sumber…"
+                    className="h-11 min-w-40 flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 text-sm text-[#07304A] sm:flex-none"
+                    options={[{ value: "all", label: "Semua gudang sumber" }, ...sourceWarehouses.map((warehouse: any) => ({ value: String(warehouse.id), label: warehouse.name })), { value: "unassigned", label: "Belum ditetapkan" }]}
+                  />
                   <label className="sr-only" htmlFor="stock-sort-filter">Urutan</label>
                   <select id="stock-sort-filter" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="h-11 min-w-36 flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 text-sm text-[#07304A] sm:flex-none">
                     <option value="name">Nama A–Z</option>
@@ -2022,10 +1988,108 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     </div>
   );
 }
-function InboundView({ items, warehouses, onSubmit, busy }: any) { const [form, setForm] = useState({ itemId: "", quantity: "", sourceWarehouseId: "", notes: "", occurredAt: new Date().toISOString().slice(0, 10) }); return <Card className="max-w-3xl border-slate-200/80 shadow-sm"><CardHeader><CardTitle>Catat barang masuk</CardTitle><p className="mt-1 text-sm text-slate-500">Penerimaan dari Gudang Farmasi, Gudang RT, CSSD, atau Laboratorium.</p></CardHeader><CardContent><div className="grid gap-4 md:grid-cols-2"><Field label="Barang"><select className="h-10 w-full rounded-lg border-2 border-[#9CCED8] bg-[#FFFFFF] px-3 text-sm text-[#07304A] shadow-[inset_0_0_0_2px_rgba(255,250,240,0.52)]" value={form.itemId} onChange={(e) => setForm({ ...form, itemId: e.target.value })}><option value="">Pilih barang</option>{items.map((item: any) => <option key={item.id} value={item.id}>{item.name} · {item.sku}</option>)}</select></Field><Field label="Sumber gudang"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.sourceWarehouseId} onChange={(e) => setForm({ ...form, sourceWarehouseId: e.target.value })}><option value="">Pilih gudang sumber</option>{warehouses.filter((w: any) => w.kind === "source").map((w: any) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Field><Field label="Jumlah"><Input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} placeholder="0" /></Field><Field label="Tanggal kejadian"><Input type="date" value={form.occurredAt} onChange={(e) => setForm({ ...form, occurredAt: e.target.value })} /></Field><div className="md:col-span-2"><Field label="Catatan"><Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Nomor dokumen, nota, atau keterangan penerimaan" /></Field></div></div><Button className="mt-6" disabled={busy || !form.itemId || !form.quantity || !form.sourceWarehouseId} onClick={() => onSubmit({ itemId: Number(form.itemId), quantity: Number(form.quantity), sourceWarehouseId: Number(form.sourceWarehouseId), occurredAt: new Date(form.occurredAt) })}><ArrowDownToLine size={16} className="mr-2" />Simpan barang masuk</Button></CardContent></Card> }
+function InboundView({ items, warehouses, onSubmit, busy }: any) {
+  const [form, setForm] = useState({
+    itemId: "",
+    quantity: "",
+    sourceWarehouseId: "",
+    notes: "",
+    occurredAt: new Date().toISOString().slice(0, 10),
+  });
+  const selectedItem = items.find((item: any) => String(item.id) === form.itemId);
 
-function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUserId, todayRoomLocks, selectedRoom, selectedRoomName, setSelectedRoom, accessibleRooms, roomAccessLoading, roomAccessError, onRetryRoomAccess, lines, setLines, total, onCreate, onVerify, busy, focusRequestId }: any) {
+  return (
+    <Card className="max-w-3xl border-slate-200/80 shadow-sm">
+      <CardHeader>
+        <CardTitle>Catat barang masuk</CardTitle>
+        <p className="mt-1 text-sm text-slate-500">
+          Penerimaan dari Gudang Farmasi, Gudang RT, CSSD, atau Laboratorium.
+        </p>
+      </CardHeader>
+      <CardContent>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field label="Nama barang">
+            <SearchableChoice
+              ariaLabel="Nama barang masuk"
+              value={form.itemId}
+              onChange={(itemId) => setForm((current) => ({ ...current, itemId }))}
+              placeholder="Cari nama barang atau SKU…"
+              className="h-10 w-full rounded-md border-2 border-[#9CCED8] bg-[#FFFFFF] px-3 text-sm text-[#07304A]"
+              options={[
+                { value: "", label: "Pilih barang" },
+                ...items.map((item: any) => ({
+                  value: String(item.id),
+                  label: `${item.name} · SKU ${item.sku || "—"} · ${item.unit || "unit"}`,
+                })),
+              ]}
+            />
+            {selectedItem ? (
+              <p className="mt-1 text-xs text-emerald-700">
+                Barang dipilih: SKU {selectedItem.sku || "—"} · Satuan {selectedItem.unit || "unit"}
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                Ketik beberapa huruf nama barang atau SKU, lalu pilih hasil yang sesuai.
+              </p>
+            )}
+          </Field>
+          <Field label="Sumber gudang">
+            <SearchableChoice
+              ariaLabel="Gudang sumber barang masuk"
+              value={form.sourceWarehouseId}
+              onChange={(sourceWarehouseId) => setForm((current) => ({ ...current, sourceWarehouseId }))}
+              placeholder="Cari gudang sumber…"
+              options={[{ value: "", label: "Pilih gudang sumber" }, ...warehouses.filter((warehouse: any) => warehouse.kind === "source").map((warehouse: any) => ({ value: String(warehouse.id), label: warehouse.name }))]}
+            />
+          </Field>
+          <Field label="Jumlah">
+            <Input
+              type="number"
+              min="1"
+              value={form.quantity}
+              onChange={(event) => setForm({ ...form, quantity: event.target.value })}
+              placeholder="0"
+            />
+          </Field>
+          <Field label="Tanggal kejadian">
+            <Input
+              type="date"
+              value={form.occurredAt}
+              onChange={(event) => setForm({ ...form, occurredAt: event.target.value })}
+            />
+          </Field>
+          <div className="md:col-span-2">
+            <Field label="Catatan">
+              <Textarea
+                value={form.notes}
+                onChange={(event) => setForm({ ...form, notes: event.target.value })}
+                placeholder="Nomor dokumen, nota, atau keterangan penerimaan"
+              />
+            </Field>
+          </div>
+        </div>
+        <Button
+          className="mt-6"
+          disabled={busy || !form.itemId || !form.quantity || Number(form.quantity) < 1 || !form.sourceWarehouseId}
+          onClick={() => onSubmit({
+            itemId: Number(form.itemId),
+            quantity: Number(form.quantity),
+            sourceWarehouseId: Number(form.sourceWarehouseId),
+            occurredAt: new Date(form.occurredAt),
+            notes: form.notes,
+          })}
+        >
+          <ArrowDownToLine size={16} className="mr-2" />
+          Simpan barang masuk
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUserId, todayRoomLocks, selectedRoom, selectedRoomName, setSelectedRoom, onMineDateLockChange, accessibleRooms, roomAccessLoading, roomAccessError, onRetryRoomAccess, lines, setLines, total, onCreate, onVerify, busy, focusRequestId }: any) {
   const [priority, setPriority] = useState("normal");
+  const [selectedSourceWarehouseId, setSelectedSourceWarehouseId] = useState("");
   const [requestDate, setRequestDate] = useState(getJakartaDateKeyClient());
   const [notes, setNotes] = useState("");
   const [filter, setFilter] = useState("all");
@@ -2042,9 +2106,13 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
     window.requestAnimationFrame(() => element?.scrollIntoView({ behavior: "smooth", block: "center" }));
   }, [focusRequestId]);
 
-  const roomRequests = selectedRoom
-    ? requests.filter((row: any) => Number(row.request.roomId) === Number(selectedRoom))
-    : [];
+  // Kepala gudang harus melihat antrean lintas ruangan. Filter selectedRoom
+  // hanya berlaku untuk petugas; akun admin tidak memilih satu ruangan aktif.
+  const roomRequests = isAdmin
+    ? requests
+    : selectedRoom
+      ? requests.filter((row: any) => Number(row.request.roomId) === Number(selectedRoom))
+      : [];
 
   const filtered = filter === "all"
     ? roomRequests
@@ -2082,6 +2150,32 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
   const selectedLock = getRoomLock(selectedRoom);
   const selectedIsMine = Boolean(selectedLock && (selectedLock.isMine || Number(selectedLock.requesterId) === Number(currentUserId)));
   const selectedLockedByOther = Boolean(selectedLock && !selectedIsMine);
+  const myDateLock = !isAdmin && currentUserId
+    ? (requestLocks.data ?? []).find((lock: any) => Number(lock.requesterId) === Number(currentUserId)) ?? null
+    : null;
+  const myLockedRoomName = myDateLock
+    ? accessibleRooms.find((room: any) => Number(room.id) === Number(myDateLock.roomId))?.name ?? "ruangan yang dipilih"
+    : null;
+  const sourceWarehouses = warehouses.filter((warehouse: any) => warehouse.active !== false && warehouse.kind === "source");
+  const sourceItems = selectedSourceWarehouseId
+    ? items.filter((item: any) => Number(item.sourceWarehouseId) === Number(selectedSourceWarehouseId))
+    : [];
+  const selectedSourceWarehouse = sourceWarehouses.find((warehouse: any) => Number(warehouse.id) === Number(selectedSourceWarehouseId));
+  const selectedItemCount = lines.filter((line: Line) => Number(line.itemId) > 0).length;
+  const selectedUnitCount = lines.reduce((sum: number, line: Line) => sum + (Number(line.itemId) > 0 ? Math.max(0, Number(line.requestedQty) || 0) : 0), 0);
+
+  useEffect(() => {
+    if (!requestLocks.isFetched) return;
+    onMineDateLockChange?.(myDateLock
+      ? { roomId: Number(myDateLock.roomId), requestDate }
+      : null);
+  }, [requestLocks.isFetched, myDateLock?.roomId, requestDate, onMineDateLockChange]);
+
+  useEffect(() => {
+    if (!isAdmin && myDateLock && Number(selectedRoom) !== Number(myDateLock.roomId)) {
+      setSelectedRoom(Number(myDateLock.roomId));
+    }
+  }, [isAdmin, myDateLock?.roomId, selectedRoom, setSelectedRoom]);
 
   function getApprovalQty(requestId: number, line: any) {
     const key = `${requestId}:${line.line.id}`;
@@ -2310,41 +2404,33 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
   }
 
   return <>
-    <div className="grid gap-6 xl:grid-cols-[.85fr_1.5fr]">
+    <div className="grid gap-6 2xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
     <Card className="border-slate-200/80 shadow-sm">
       <CardHeader><CardTitle>Buat permintaan</CardTitle><p className="mt-1 text-sm text-slate-500">Ajukan kebutuhan untuk hari ini sampai maksimal 7 hari ke depan. Kepala gudang memproses pemenuhan sesuai hari operasional dan ketersediaan stok.</p></CardHeader>
       <CardContent>
         <Field label="Tanggal kebutuhan"><Input type="date" value={requestDate} min={getJakartaDateKeyClient()} max={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date(Date.now() + 7 * 86400000))} onChange={(e) => setRequestDate(e.target.value)} /></Field>
         <div className="mt-5"><Field label="Ruangan aktif">
-          <select
-            aria-label="Pilih ruangan aktif"
-            value={selectedRoom ?? ""}
-            onChange={(event) => {
-              const nextRoomId = Number(event.target.value);
-              if (accessibleRooms.some((room: any) => Number(room.id) === nextRoomId)) {
-                setSelectedRoom(nextRoomId);
-              }
+          <SearchableChoice
+            ariaLabel="Pilih ruangan aktif"
+            value={selectedRoom == null ? "" : String(selectedRoom)}
+            onChange={(rawRoomId) => {
+              const nextRoomId = Number(rawRoomId);
+              if (accessibleRooms.some((room: any) => Number(room.id) === nextRoomId)) setSelectedRoom(nextRoomId);
             }}
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm font-semibold text-[#07304A]"
-            disabled={!accessibleRooms.length}
-          >
-            {roomAccessLoading && !accessibleRooms.length ? (
-              <option value="">Memuat daftar ruangan…</option>
-            ) : accessibleRooms.length ? (
-              accessibleRooms.map((room: any) => {
-                const lock = roomLockById.get(Number(room.id));
-                const isMine = Boolean(lock && (lock.isMine || Number(lock.requesterId) === Number(currentUserId)));
-                const label = lock
-                  ? isMine
-                    ? `${room.name} — PIC Anda`
-                    : `${room.name} — PIC ${lock.requesterName || "petugas lain"}`
-                  : `${room.name} — belum ada PIC`;
-                return <option key={room.id} value={room.id}>{label}</option>;
-              })
-            ) : (
-              <option value="">Tidak ada ruangan yang ditetapkan</option>
-            )}
-          </select>
+            placeholder={roomAccessLoading ? "Memuat daftar ruangan…" : "Tidak ada ruangan yang ditetapkan"}
+            disabled={!accessibleRooms.length || Boolean(myDateLock)}
+            options={accessibleRooms.map((room: any) => {
+              const lock = roomLockById.get(Number(room.id));
+              const isMine = Boolean(lock && (lock.isMine || Number(lock.requesterId) === Number(currentUserId)));
+              const isLockedByMyAccount = Boolean(myDateLock && Number(myDateLock.roomId) !== Number(room.id));
+              const label = isLockedByMyAccount
+                ? room.name + " — terkunci, sudah pilih " + (myLockedRoomName || "ruangan lain")
+                : lock
+                  ? isMine ? room.name + " — PIC Anda" : room.name + " — PIC " + (lock.requesterName || "petugas lain")
+                  : room.name + " — belum ada PIC";
+              return { value: String(room.id), label, disabled: isLockedByMyAccount };
+            })}
+          />
           {roomAccessLoading && !accessibleRooms.length && <p className="mt-2 text-xs text-slate-500">Sedang mengambil daftar ruangan yang ditetapkan untuk akun ini…</p>}
           {roomAccessError && accessibleRooms.length > 0 && <p className="mt-2 text-xs text-slate-400">Akses ruangan terakhir berhasil dimuat. Permintaan ulang data akan dicoba lagi otomatis.</p>}
           {!roomAccessLoading && roomAccessError && !accessibleRooms.length && (
@@ -2357,39 +2443,93 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
         </Field>
         </div>
         <div className={`mt-4 rounded-xl p-3 text-sm ${selectedLockedByOther ? "border-[#FFD1C2] bg-[#f8e3de] text-[#D94A1A]" : selectedLock ? "bg-emerald-50 text-emerald-800" : "border-[#FFD500] bg-[#E6F4F7] text-[#004E9B]"}`}>
-          {selectedLock
-            ? selectedIsMine
-              ? <>Anda adalah PIC request <strong>{selectedRoomName}</strong> pada tanggal kebutuhan ini. Anda dapat membuat request susulan.</>
-              : <>Ruangan <strong>{selectedRoomName}</strong> sudah memiliki PIC request pada tanggal kebutuhan ini: <strong>{selectedLock.requesterName || "petugas lain"}</strong>.</>
-            : <>Permintaan akan menjadi request pertama untuk <strong>{selectedRoomName || "ruangan yang dipilih"}</strong> pada <strong>{requestDate}</strong>.</>}
+          {myDateLock ?
+            <>Akun Anda sudah mengajukan melalui <strong>{myLockedRoomName}</strong> pada <strong>{requestDate}</strong>. Untuk tanggal ini, pengajuan susulan hanya dapat dibuat di ruangan yang sama.</>
+            : selectedLock
+              ? selectedIsMine
+                ? <>Anda adalah PIC <strong>{selectedRoomName}</strong> pada tanggal kebutuhan ini. Pengajuan susulan tetap untuk ruangan ini.</>
+                : <>Ruangan <strong>{selectedRoomName}</strong> sudah memiliki PIC request pada tanggal kebutuhan ini: <strong>{selectedLock.requesterName || "petugas lain"}</strong>.</>
+              : <>Permintaan akan menjadi request pertama untuk <strong>{selectedRoomName || "ruangan yang dipilih"}</strong> pada <strong>{requestDate}</strong>.</>}
         </div>
         <div className="mt-5"><Field label="Prioritas"><select className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={priority} onChange={(e) => setPriority(e.target.value)}><option value="normal">Normal</option><option value="mendesak">Mendesak</option><option value="darurat">Darurat</option></select></Field></div>
+        <div className="mt-5">
+          <Field label="Gudang sumber">
+            <SearchableChoice
+              ariaLabel="Gudang sumber permintaan"
+              value={selectedSourceWarehouseId}
+              onChange={(nextWarehouseId) => {
+                if (nextWarehouseId !== selectedSourceWarehouseId && lines.some((line: Line) => Number(line.itemId) > 0)) {
+                  setLines([{ itemId: 0, requestedQty: 1 }]);
+                }
+                setSelectedSourceWarehouseId(nextWarehouseId);
+              }}
+              placeholder="Cari gudang sumber…"
+              options={[{ value: "", label: "Pilih gudang sumber untuk melihat daftar barang" }, ...sourceWarehouses.map((warehouse: any) => {
+                const count = items.filter((item: any) => Number(item.sourceWarehouseId) === Number(warehouse.id)).length;
+                return { value: String(warehouse.id), label: warehouse.name + " · " + formatNumber(count) + " barang" };
+              })]}
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm font-semibold text-[#07304A]"
+            />
+          </Field>
+          {selectedSourceWarehouse && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#9CCED8] bg-[#E6F4F7] px-3 py-2 text-xs text-[#315563]">
+              <span>Daftar barang dari <strong>{selectedSourceWarehouse.name}</strong></span>
+              <span><strong>{formatNumber(sourceItems.length)}</strong> barang tersedia</span>
+            </div>
+          )}
+          {!selectedSourceWarehouse && (
+            <p className="mt-2 text-xs text-slate-500">Pilih satu gudang terlebih dahulu. Barang dari gudang lain tidak akan ditampilkan atau tercampur dalam permintaan ini.</p>
+          )}
+        </div>
         <div className="mt-5 space-y-3">
           {lines.map((line: Line, index: number) => {
             const selectedItem = items.find((item: any) => Number(item.id) === Number(line.itemId));
             const warehouseQty = Number(selectedItem?.warehouseStockQty ?? 0);
             const exceeds = Boolean(selectedItem && Number(line.requestedQty) > warehouseQty);
-            return <div key={index} className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-              <div className="grid grid-cols-[1fr_90px_auto] gap-2">
-                <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={line.itemId || ""} onChange={(e) => {
-                  const nextItemId = Number(e.target.value);
-                  if (nextItemId) {
-                    const alreadyUsed = lines.some((x: Line, i: number) => i !== index && Number(x.itemId) === nextItemId);
-                    if (alreadyUsed) {
-                      const duplicateItem = items.find((item: any) => Number(item.id) === nextItemId);
-                      setDuplicateDialog(`${duplicateItem?.name || "Barang"} sudah ada di daftar permintaan. Ubah jumlah pada baris tersebut.`);
-                      return;
+            return <div key={index} className="relative z-0 min-w-0 overflow-visible rounded-xl border border-slate-200 bg-slate-50/70 p-3 focus-within:z-30">
+              <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_104px_36px]">
+                <SearchableChoice
+                  ariaLabel={`Barang permintaan baris ${index + 1}`}
+                  value={line.itemId ? String(line.itemId) : ""}
+                  disabled={!selectedSourceWarehouseId || !sourceItems.length}
+                  onChange={(rawItemId) => {
+                    const nextItemId = Number(rawItemId);
+                    if (nextItemId) {
+                      const alreadyUsed = lines.some((x: Line, i: number) => i !== index && Number(x.itemId) === nextItemId);
+                      if (alreadyUsed) {
+                        const duplicateItem = items.find((item: any) => Number(item.id) === nextItemId);
+                        setDuplicateDialog((duplicateItem?.name || "Barang") + " sudah ada di daftar permintaan. Ubah jumlah pada baris tersebut.");
+                        return;
+                      }
                     }
-                  }
-                  setLines(lines.map((x: Line, i: number) => i === index ? { ...x, itemId: nextItemId } : x));
-                }}><option value="">Pilih barang</option>{items.map((item: any) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-                <Input type="number" min="1" value={line.requestedQty} onChange={(e) => setLines(lines.map((x: Line, i: number) => i === index ? { ...x, requestedQty: Number(e.target.value) } : x))} />
-                <button type="button" className="rounded-lg px-2 text-slate-400 hover:bg-white" onClick={() => setLines(lines.filter((_: Line, i: number) => i !== index))}>×</button>
+                    setLines(lines.map((x: Line, i: number) => i === index ? { ...x, itemId: nextItemId } : x));
+                  }}
+                  placeholder={selectedSourceWarehouse ? "Cari barang atau SKU…" : "Pilih gudang sumber terlebih dahulu"}
+                  options={[{ value: "", label: selectedSourceWarehouse ? "Pilih barang dari gudang ini" : "Pilih gudang sumber terlebih dahulu" }, ...sourceItems.map((item: any) => ({ value: String(item.id), label: item.name + " · " + item.sku + " · stok " + formatNumber(item.warehouseStockQty) + " " + item.unit }))]}
+                  className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm"
+                />
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-xs font-semibold text-slate-500">Qty</span>
+                  <Input className="w-full min-w-0" type="number" min="1" step="1" value={line.requestedQty} onChange={(e) => setLines(lines.map((x: Line, i: number) => i === index ? { ...x, requestedQty: Number(e.target.value) } : x))} />
+                </div>
+                <button type="button" aria-label="Hapus barang dari permintaan" disabled={lines.length <= 1} className="h-10 rounded-lg px-2 text-lg text-slate-400 hover:bg-white disabled:cursor-not-allowed disabled:opacity-30" onClick={() => setLines(lines.filter((_: Line, i: number) => i !== index))}>×</button>
               </div>
-              {selectedItem && <div className={`mt-2 flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-xs ${exceeds ? "bg-amber-50 text-amber-800" : "bg-white text-slate-500"}`}><span>Stok Gudang Pusat: <strong className={exceeds ? "text-amber-900" : "text-slate-700"}>{formatNumber(warehouseQty)} {selectedItem.unit}</strong></span>{exceeds && <span>Permintaan melebihi stok tersedia.</span>}</div>}
+              {selectedItem && <div className={`mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs ${exceeds ? "bg-amber-50 text-amber-800" : "bg-white text-slate-500"}`}>
+                <span>Stok gudang sumber: <strong className={exceeds ? "text-amber-900" : "text-slate-700"}>{formatNumber(warehouseQty)} {selectedItem.unit}</strong></span>
+                {exceeds && <span>Jumlah diminta melebihi stok tersedia.</span>}
+              </div>}
+              {!selectedSourceWarehouse && index === 0 && <p className="mt-2 text-xs text-slate-500">Item belum dapat dipilih sebelum gudang sumber ditentukan.</p>}
             </div>;
           })}
-          <Button variant="outline" size="sm" onClick={() => setLines([...lines, { itemId: 0, requestedQty: 1 }])}>+ Tambah item</Button>
+          {selectedSourceWarehouse && !sourceItems.length && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-xs leading-5 text-amber-800">
+              Belum ada barang aktif yang dipetakan ke {selectedSourceWarehouse.name}. Minta admin melengkapi pemetaan gudang sumber.
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-3">
+            <div className="text-xs text-slate-600"><strong>{formatNumber(selectedItemCount)}</strong> jenis barang <span className="mx-1 text-slate-300">·</span> <strong>{formatNumber(selectedUnitCount)}</strong> unit diminta</div>
+            <Button variant="outline" size="sm" disabled={!selectedSourceWarehouseId || !sourceItems.length} onClick={() => setLines([...lines, { itemId: 0, requestedQty: 1 }])}>+ Tambah item</Button>
+          </div>
         </div>
         <div className="mt-5"><Field label="Catatan"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Keperluan atau keterangan permintaan" /></Field></div>
         <button
@@ -2405,8 +2545,16 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
               toast.error("Pilih ruangan aktif terlebih dahulu.");
               return;
             }
+            if (myDateLock && Number(myDateLock.roomId) !== Number(selectedRoom)) {
+              toast.error("Akun Anda sudah mengajukan melalui " + myLockedRoomName + " pada " + requestDate + ". Ruangan lain dikunci untuk tanggal ini.");
+              return;
+            }
             if (selectedLockedByOther) {
               toast.error(`Ruangan ${selectedRoomName || "ini"} sudah memiliki PIC lain untuk tanggal kebutuhan tersebut.`);
+              return;
+            }
+            if (!selectedSourceWarehouseId) {
+              toast.error("Pilih gudang sumber terlebih dahulu.");
               return;
             }
             const invalidLine = lines.find((x: Line) => !x.itemId || Number(x.requestedQty) < 1);
@@ -2425,7 +2573,7 @@ function RequestsView({ requests, rooms, items, warehouses, isAdmin, currentUser
             setReviewOpen(true);
           }}
         >
-          <ClipboardCheck size={16} className="mr-2" />Review & cek {total} unit
+          <ClipboardCheck size={16} className="mr-2" />Review {formatNumber(selectedItemCount)} jenis · {formatNumber(selectedUnitCount)} unit
         </button>
       </CardContent>
     </Card>
@@ -2735,7 +2883,7 @@ function StockOpnameView({ stock, items, onSubmit, busy }: any) {
     </div>
   );
 }
-function AdjustmentsView({ adjustments, items, rooms, onSubmit, busy }: any) { const [form, setForm] = useState({ itemId: "", roomId: "", adjustmentType: "subtract", quantity: "", physicalQty: "", reasonType: "holiday_pickup", reason: "", incidentDate: new Date().toISOString().slice(0, 10) }); return <div className="grid gap-6 xl:grid-cols-[.9fr_1.4fr]"><Card className="border-slate-200/80 shadow-sm"><CardHeader><CardTitle>Penyesuaian stok</CardTitle><p className="mt-1 text-sm text-slate-500">Untuk selisih fisik, pengambilan hari libur, rusak, atau darurat.</p></CardHeader><CardContent><div className="grid gap-4"><Field label="Barang *"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.itemId} onChange={(e) => setForm({ ...form, itemId: e.target.value })}><option value="">Pilih barang</option>{items.map((item: any) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field><div className="grid grid-cols-2 gap-3"><Field label="Jenis"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.adjustmentType} onChange={(e) => setForm({ ...form, adjustmentType: e.target.value })}><option value="subtract">Pengurangan</option><option value="add">Penambahan</option></select></Field><Field label="Jumlah"><Input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></Field></div><Field label="Ruangan terkait"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.roomId} onChange={(e) => setForm({ ...form, roomId: e.target.value })}><option value="">Tidak ada / umum</option>{rooms.map((room: any) => <option key={room.id} value={room.id}>{room.name}</option>)}</select></Field><Field label="Stok fisik setelah kejadian"><Input type="number" min="0" value={form.physicalQty} onChange={(e) => setForm({ ...form, physicalQty: e.target.value })} /></Field><Field label="Jenis kejadian"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.reasonType} onChange={(e) => setForm({ ...form, reasonType: e.target.value })}><option value="holiday_pickup">Pengambilan hari libur</option><option value="forgotten_entry">Lupa tercatat</option><option value="emergency">Pengeluaran darurat</option><option value="damaged">Barang rusak</option><option value="expired">Kedaluwarsa</option><option value="stocktake">Stock opname</option><option value="other">Lainnya</option></select></Field><Field label="Tanggal kejadian"><Input type="date" value={form.incidentDate} onChange={(e) => setForm({ ...form, incidentDate: e.target.value })} /></Field><Field label="Alasan wajib (minimal 10 karakter)"><Textarea value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Contoh: 10 box diambil ICU Garuda saat hari libur…" /></Field><Button disabled={busy || !form.itemId || !form.quantity || !form.physicalQty || form.reason.length < 10} onClick={() => onSubmit({ ...form, itemId: Number(form.itemId), roomId: form.roomId ? Number(form.roomId) : null, quantity: Number(form.quantity), physicalQty: Number(form.physicalQty), incidentDate: new Date(form.incidentDate) })}><ClipboardCheck size={16} className="mr-2" />Terapkan penyesuaian</Button><p className="text-xs leading-5 text-slate-400">Penyesuaian langsung menerapkan stok dan mencatat self-verification kepala gudang.</p></div></CardContent></Card><Card className="border-slate-200/80 shadow-sm"><CardHeader><CardTitle>Riwayat penyesuaian</CardTitle></CardHeader><CardContent><div className="space-y-3">{adjustments.map((row: any) => <div key={row.adjustment.id} className="rounded-xl border border-slate-200 p-4"><div className="flex justify-between gap-3"><div><p className="font-semibold">{row.adjustment.adjustmentNo}</p><p className="mt-1 text-sm text-slate-500">{row.item?.name} · {row.room?.name || "umum"}</p></div><Badge className="border-violet-200 bg-violet-50 text-violet-700">Self-verified</Badge></div><p className="mt-3 text-sm">{row.adjustment.reason}</p><p className="mt-2 text-xs text-slate-400">{formatDate(row.adjustment.incidentDate)} · {row.adjustment.adjustmentType === "add" ? "+" : "−"}{row.adjustment.quantity} unit</p></div>)}{!adjustments.length && <EmptyState title="Belum ada penyesuaian" text="Setiap koreksi stok akan tercatat di sini." />}</div></CardContent></Card></div> }
+function AdjustmentsView({ adjustments, items, rooms, onSubmit, busy }: any) { const [form, setForm] = useState({ itemId: "", roomId: "", adjustmentType: "subtract", quantity: "", physicalQty: "", reasonType: "holiday_pickup", reason: "", incidentDate: new Date().toISOString().slice(0, 10) }); return <div className="grid gap-6 xl:grid-cols-[.9fr_1.4fr]"><Card className="border-slate-200/80 shadow-sm"><CardHeader><CardTitle>Penyesuaian stok</CardTitle><p className="mt-1 text-sm text-slate-500">Untuk selisih fisik, pengambilan hari libur, rusak, atau darurat.</p></CardHeader><CardContent><div className="grid gap-4"><Field label="Barang *"><SearchableChoice ariaLabel="Barang penyesuaian stok" value={form.itemId} onChange={(itemId) => setForm((current) => ({ ...current, itemId }))} placeholder="Cari nama barang atau SKU…" options={[{ value: "", label: "Pilih barang" }, ...items.map((item: any) => ({ value: String(item.id), label: item.name + (item.sku ? " · " + item.sku : "") }))]} /></Field><div className="grid grid-cols-2 gap-3"><Field label="Jenis"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.adjustmentType} onChange={(e) => setForm({ ...form, adjustmentType: e.target.value })}><option value="subtract">Pengurangan</option><option value="add">Penambahan</option></select></Field><Field label="Jumlah"><Input type="number" min="1" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></Field></div><Field label="Ruangan terkait"><SearchableChoice ariaLabel="Ruangan terkait penyesuaian" value={form.roomId} onChange={(roomId) => setForm((current) => ({ ...current, roomId }))} placeholder="Cari ruangan…" options={[{ value: "", label: "Tidak ada / umum" }, ...rooms.map((room: any) => ({ value: String(room.id), label: room.name }))]} /></Field><Field label="Stok fisik setelah kejadian"><Input type="number" min="0" value={form.physicalQty} onChange={(e) => setForm({ ...form, physicalQty: e.target.value })} /></Field><Field label="Jenis kejadian"><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.reasonType} onChange={(e) => setForm({ ...form, reasonType: e.target.value })}><option value="holiday_pickup">Pengambilan hari libur</option><option value="forgotten_entry">Lupa tercatat</option><option value="emergency">Pengeluaran darurat</option><option value="damaged">Barang rusak</option><option value="expired">Kedaluwarsa</option><option value="stocktake">Stock opname</option><option value="other">Lainnya</option></select></Field><Field label="Tanggal kejadian"><Input type="date" value={form.incidentDate} onChange={(e) => setForm({ ...form, incidentDate: e.target.value })} /></Field><Field label="Alasan wajib (minimal 10 karakter)"><Textarea value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Contoh: 10 box diambil ICU Garuda saat hari libur…" /></Field><Button disabled={busy || !form.itemId || !form.quantity || !form.physicalQty || form.reason.length < 10} onClick={() => onSubmit({ ...form, itemId: Number(form.itemId), roomId: form.roomId ? Number(form.roomId) : null, quantity: Number(form.quantity), physicalQty: Number(form.physicalQty), incidentDate: new Date(form.incidentDate) })}><ClipboardCheck size={16} className="mr-2" />Terapkan penyesuaian</Button><p className="text-xs leading-5 text-slate-400">Penyesuaian langsung menerapkan stok dan mencatat self-verification kepala gudang.</p></div></CardContent></Card><Card className="border-slate-200/80 shadow-sm"><CardHeader><CardTitle>Riwayat penyesuaian</CardTitle></CardHeader><CardContent><div className="space-y-3">{adjustments.map((row: any) => <div key={row.adjustment.id} className="rounded-xl border border-slate-200 p-4"><div className="flex justify-between gap-3"><div><p className="font-semibold">{row.adjustment.adjustmentNo}</p><p className="mt-1 text-sm text-slate-500">{row.item?.name} · {row.room?.name || "umum"}</p></div><Badge className="border-violet-200 bg-violet-50 text-violet-700">Self-verified</Badge></div><p className="mt-3 text-sm">{row.adjustment.reason}</p><p className="mt-2 text-xs text-slate-400">{formatDate(row.adjustment.incidentDate)} · {row.adjustment.adjustmentType === "add" ? "+" : "−"}{row.adjustment.quantity} unit</p></div>)}{!adjustments.length && <EmptyState title="Belum ada penyesuaian" text="Setiap koreksi stok akan tercatat di sini." />}</div></CardContent></Card></div> }
 
 function ReportsView({ report, month, onMonthChange }: any) {
   const data = report ?? {};
@@ -2863,7 +3011,7 @@ function ReportsView({ report, month, onMonthChange }: any) {
   const totalUsage = Array.from(roomStats.values()).reduce((sum, stats) => sum + stats.used, 0);
   const totalAdjustment = Array.from(warehouseStats.values()).reduce((sum, stats) => sum + stats.adjustment, 0) + Array.from(roomStats.values()).reduce((sum, stats) => sum + stats.adjustment, 0);
 
-  function exportReport() {
+  async function exportReport() {
     const summaryRows: ExcelCell[][] = [
       ["Laporan BMHP Golog.Irin"],
       ["Periode", month],
@@ -2898,7 +3046,7 @@ function ReportsView({ report, month, onMonthChange }: any) {
     }
 
     sheets.push({ name: "Transaksi", rows: movementSheet });
-    downloadWorkbook(`BMHP-${month}.xlsx`, sheets);
+    await downloadWorkbook(`BMHP-${month}.xlsx`, sheets);
   }
 
   return <div className="space-y-6">
@@ -2940,6 +3088,169 @@ function ReportsView({ report, month, onMonthChange }: any) {
       </CardContent>
     </Card>
   </div>;
+}
+
+
+type SearchableChoiceOption = { value: string; label: string; disabled?: boolean };
+
+function SearchableChoice({
+  value,
+  options,
+  onChange,
+  placeholder,
+  ariaLabel,
+  disabled = false,
+  className = "",
+}: {
+  value: string;
+  options: SearchableChoiceOption[];
+  onChange: (value: string) => void;
+  placeholder: string;
+  ariaLabel: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
+  const selected = options.find((option) => option.value === value);
+  const normalizedQuery = query.trim().toLocaleLowerCase("id");
+  const filtered = options.filter((option) =>
+    !normalizedQuery || option.label.toLocaleLowerCase("id").includes(normalizedQuery),
+  );
+  const activeOption = filtered[activeIndex];
+
+  useEffect(() => {
+    function handleOutsidePointerDown(event: PointerEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setQuery("");
+      }
+    }
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    return () => document.removeEventListener("pointerdown", handleOutsidePointerDown);
+  }, []);
+
+  function close() {
+    setOpen(false);
+    setQuery("");
+  }
+
+  function moveActive(direction: -1 | 1) {
+    const enabledIndices = filtered.reduce<number[]>((indices, option, index) => {
+      if (!option.disabled) indices.push(index);
+      return indices;
+    }, []);
+    if (!enabledIndices.length) return;
+
+    setActiveIndex((current) => {
+      const currentPosition = enabledIndices.indexOf(current);
+      const nextPosition = currentPosition < 0
+        ? (direction > 0 ? 0 : enabledIndices.length - 1)
+        : Math.max(0, Math.min(enabledIndices.length - 1, currentPosition + direction));
+      return enabledIndices[nextPosition];
+    });
+  }
+
+  function choose(option: SearchableChoiceOption) {
+    if (option.disabled) return;
+    onChange(option.value);
+    close();
+  }
+
+  return (
+    <div ref={rootRef} className="relative min-w-0">
+      <Input
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-autocomplete="list"
+        aria-controls={listboxId}
+        aria-activedescendant={open && activeOption ? `${listboxId}-option-${activeIndex}` : undefined}
+        value={open ? query : selected?.label ?? ""}
+        onFocus={() => {
+          setQuery("");
+          const selectedIndex = options.findIndex((option) => option.value === value && !option.disabled);
+          const firstEnabledIndex = options.findIndex((option) => !option.disabled);
+          setActiveIndex(selectedIndex >= 0 ? selectedIndex : Math.max(0, firstEnabledIndex));
+          setOpen(true);
+        }}
+        onChange={(event) => {
+          const nextQuery = event.target.value;
+          const nextFiltered = options.filter((option) =>
+            !nextQuery.trim() || option.label.toLocaleLowerCase("id").includes(nextQuery.trim().toLocaleLowerCase("id")),
+          );
+          const firstEnabledIndex = nextFiltered.findIndex((option) => !option.disabled);
+          setQuery(nextQuery);
+          setActiveIndex(Math.max(0, firstEnabledIndex));
+          setOpen(true);
+        }}
+        onBlur={(event) => {
+          if (!rootRef.current?.contains(event.relatedTarget as Node | null)) close();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            close();
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setOpen(true);
+            moveActive(1);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+            moveActive(-1);
+          } else if (event.key === "Home" && open) {
+            const firstEnabledIndex = filtered.findIndex((option) => !option.disabled);
+            if (firstEnabledIndex >= 0) {
+              event.preventDefault();
+              setActiveIndex(firstEnabledIndex);
+            }
+          } else if (event.key === "End" && open) {
+            const lastEnabledIndex = filtered.reduce((last, option, index) => option.disabled ? last : index, -1);
+            if (lastEnabledIndex >= 0) {
+              event.preventDefault();
+              setActiveIndex(lastEnabledIndex);
+            }
+          } else if (event.key === "Enter" && open) {
+            const option = activeOption && !activeOption.disabled
+              ? activeOption
+              : filtered.find((candidate) => !candidate.disabled);
+            if (option) {
+              event.preventDefault();
+              choose(option);
+            }
+          }
+        }}
+        placeholder={placeholder}
+        autoComplete="off"
+        disabled={disabled}
+        className={className || "h-10 w-full rounded-md border border-input bg-background px-3 text-sm"}
+      />
+      {open && !disabled && (
+        <div id={listboxId} role="listbox" aria-label={`Pilihan ${ariaLabel}`} className="absolute z-40 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+          {filtered.length ? filtered.map((option, index) => (
+            <div
+              key={option.value || "__empty"}
+              id={`${listboxId}-option-${index}`}
+              role="option"
+              aria-selected={option.value === value}
+              aria-disabled={Boolean(option.disabled)}
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => { if (!option.disabled) setActiveIndex(index); }}
+              onClick={() => choose(option)}
+              className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm text-slate-700 ${option.disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"} ${activeIndex === index ? "bg-sky-50" : "hover:bg-sky-50"}`}
+            >
+              <span className="min-w-0 truncate">{option.label}</span>
+              {option.value === value && <span className="shrink-0 text-xs font-semibold text-emerald-700">Dipilih</span>}
+            </div>
+          )) : <p className="px-3 py-3 text-xs text-slate-500">Tidak ada pilihan yang cocok.</p>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div className="space-y-2"><Label className="text-xs font-semibold text-slate-600">{label}</Label>{children}</div>; }
