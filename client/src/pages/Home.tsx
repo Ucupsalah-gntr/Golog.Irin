@@ -1970,7 +1970,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
           </div>
         )}
         {historyQuery.data && (
-          <div className={"stock-history-scroll max-h-[min(62vh,680px)] w-full min-w-0 touch-pan-x overflow-auto overscroll-x-contain overscroll-y-contain transition-opacity duration-200 " + (historyQuery.isPlaceholderData ? "opacity-60" : "opacity-100")}>
+          <div aria-busy={historyQuery.isPlaceholderData} className="stock-history-scroll max-h-[min(62vh,680px)] w-full min-w-0 touch-pan-x overflow-auto overscroll-x-contain overscroll-y-contain">
             <table className="stock-history-table border-separate border-spacing-0 text-sm">
               <thead>
                 <tr>
