@@ -1152,7 +1152,6 @@ function Overview({
             return <Card key={item.label} className="border-slate-200/80 shadow-sm"><CardContent className="flex items-start justify-between p-5"><div><p className="text-sm text-slate-500">{item.label}</p><p className="mt-2 text-3xl font-semibold tracking-tight">{formatNumber(item.value)}</p><p className="mt-1 text-xs text-slate-400">{item.hint}</p></div><div className={"rounded-2xl p-3 " + item.tint}><Icon size={20} /></div></CardContent></Card>;
           })}
         </div>
-        {report && <SourceWarehousePivotTable report={report} />}
         <Card className="border-slate-200/80 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between">
             <div><CardTitle>Aktivitas Gudang Pusat</CardTitle><p className="mt-1 text-sm text-slate-500">Pergerakan terakhir di Gudang Pusat.</p></div>
@@ -1251,67 +1250,23 @@ function MobileAdminOverview({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onGo("stock")}
-          className="flex w-full items-center gap-3 rounded-2xl bg-[#BAE4F0] px-4 py-3.5 text-left shadow-inner ring-1 ring-slate-200/70"
-        >
-          <Search size={21} className="text-[#42566d]" />
-          <span className="text-sm text-slate-500">Cari SKU atau nama barang</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onGo("requests")}
-          className="flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-[#FFFFFF] px-4 py-3.5 text-left shadow-sm"
-        >
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-100 text-amber-700"><ClipboardCheck size={18} /></div>
-            <div>
-              <p className="text-xs font-semibold text-amber-800">{pendingRequests.length} Permintaan menunggu</p>
-              <p className="mt-0.5 text-[11px] text-amber-700/80">Perlu ditinjau Kepala Gudang</p>
-            </div>
+        <section className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[#07304A]">Akses cepat</h2>
+            <span className="text-[11px] text-slate-400">Operasional gudang</span>
           </div>
-          <span className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-800">Review</span>
-        </button>
-
-        <div className="rounded-[1.8rem] bg-[#0091B9] p-5 text-white shadow-[0_18px_45px_rgba(13,184,137,0.24)]">
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <p className="text-[20px] font-semibold tracking-tight">Aksi Gudang</p>
-              <p className="mt-1 text-sm text-emerald-50/90">Akses cepat ke pekerjaan gudang utama.</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onGo("stocktake")}
-              className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/20 transition hover:bg-white/20"
-              aria-label="Buka stock opname"
-            >
-              <ClipboardType size={25} />
+          <div className="grid grid-cols-3 gap-2">
+            <button type="button" onClick={() => onGo("inbound")} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl bg-emerald-50 px-2 py-3 text-center text-xs font-semibold text-emerald-800">
+              <ArrowDownToLine size={20} />Barang Masuk
+            </button>
+            <button type="button" onClick={() => onGo("requests")} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl bg-sky-50 px-2 py-3 text-center text-xs font-semibold text-sky-800">
+              <Truck size={20} />Distribusi
+            </button>
+            <button type="button" onClick={() => onGo("stocktake")} className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl bg-violet-50 px-2 py-3 text-center text-xs font-semibold text-violet-800">
+              <ClipboardType size={20} />Stock Opname
             </button>
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => onGo("inbound")}
-            className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70"
-          >
-            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-emerald-50 text-emerald-600"><ArrowDownToLine size={22} /></div>
-            <p className="mt-3 text-sm font-semibold text-[#07304A]">Barang Masuk</p>
-            <p className="mt-1 text-xs text-slate-400">Catat penerimaan</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => onGo("requests")}
-            className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70"
-          >
-            <div className="grid h-11 w-11 place-items-center rounded-2xl bg-orange-50 text-orange-500"><Truck size={22} /></div>
-            <p className="mt-3 text-sm font-semibold text-[#07304A]">Distribusi</p>
-            <p className="mt-1 text-xs text-slate-400">Kelola permintaan</p>
-          </button>
-        </div>
+        </section>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
@@ -1334,7 +1289,7 @@ function MobileAdminOverview({
             </button>
           </div>
           <div className="space-y-3">
-            {pendingRequests.slice(0, 3).map((row: any) => {
+            {pendingRequests.slice(0, 2).map((row: any) => {
               const priority = row.request.priority;
               const priorityClass =
                 priority === "darurat"
@@ -1378,7 +1333,7 @@ function MobileAdminOverview({
             <button type="button" onClick={() => onGo("reports")} className="text-xs font-bold text-emerald-600">See all</button>
           </div>
           <div className="space-y-2.5">
-            {(dashboard?.recent ?? []).slice(0, 5).map((row: any) => {
+            {(dashboard?.recent ?? []).slice(0, 3).map((row: any) => {
               const positive = Number(row.movement.quantity) >= 0;
               return (
                 <button
@@ -1500,22 +1455,6 @@ function MobileUserOverview({
           </button>
         </div>
 
-        <button type="button" onClick={() => onGo("stock")} className="flex w-full items-center gap-3 rounded-2xl bg-[#BAE4F0] px-4 py-3.5 text-left shadow-inner ring-1 ring-slate-200/70">
-          <Search size={21} className="text-[#42566d]" />
-          <span className="text-sm text-slate-500">Cari SKU atau nama barang di ruangan</span>
-        </button>
-
-        <button type="button" onClick={() => onGo("requests")} className="flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-[#FFFFFF] px-4 py-3.5 text-left shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-100 text-amber-700"><ClipboardCheck size={18} /></div>
-            <div>
-              <p className="text-xs font-semibold text-amber-800">{pendingRequests.length} Permintaan menunggu</p>
-              <p className="mt-0.5 text-[11px] text-amber-700/80">{pendingRequests.length ? "Menunggu verifikasi Kepala Gudang" : "Tidak ada permintaan yang tertunda"}</p>
-            </div>
-          </div>
-          <span className="rounded-full bg-amber-100 px-3 py-1 text-[11px] font-bold text-amber-800">Lihat</span>
-        </button>
-
         <div className="rounded-[1.8rem] bg-[#0091B9] p-5 text-white shadow-[0_18px_45px_rgba(13,184,137,0.24)]">
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -1536,8 +1475,8 @@ function MobileUserOverview({
           </button>
           <button type="button" onClick={() => onGo("requests")} className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70">
             <div className="grid h-11 w-11 place-items-center rounded-2xl bg-orange-50 text-orange-500"><ClipboardList size={22} /></div>
-            <p className="mt-3 text-sm font-semibold text-[#07304A]">Permintaan</p>
-            <p className="mt-1 text-xs text-slate-400">Ajukan kebutuhan</p>
+            <p className="mt-3 text-sm font-semibold text-[#07304A]">Riwayat Permintaan</p>
+            <p className="mt-1 text-xs text-slate-400">Lihat status pengajuan</p>
           </button>
         </div>
 
@@ -1560,7 +1499,7 @@ function MobileUserOverview({
             <button type="button" onClick={() => onGo("requests")} className="text-xs font-bold text-emerald-600">Lihat semua</button>
           </div>
           <div className="space-y-3">
-            {requests.slice(0, 3).map((row: any) => (
+            {requests.slice(0, 2).map((row: any) => (
               <button key={row.request.id} type="button" onClick={() => onGo("requests")} className="w-full rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200/70">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-slate-500">{statusLabel(row.request.status)}</span>
@@ -1590,7 +1529,7 @@ function MobileUserOverview({
             <button type="button" onClick={() => onGo("stock")} className="text-xs font-bold text-emerald-600">Cek stok</button>
           </div>
           <div className="space-y-2.5">
-            {(dashboard?.recent ?? []).slice(0, 5).map((row: any) => {
+            {(dashboard?.recent ?? []).slice(0, 3).map((row: any) => {
               const positive = Number(row.movement.quantity) >= 0;
               return (
                 <button key={row.movement.id} type="button" onClick={() => onGo("stock")} className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-3.5 py-3 shadow-sm ring-1 ring-slate-200/70">
