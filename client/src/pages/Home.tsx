@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { computeMonthlyPivot } from "@shared/monthly-pivot";
 import { importTemplateCsv, validateItemImport, type ImportPreview } from "@shared/item-import";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -64,6 +64,19 @@ function formatDate(value: unknown) {
 }
 function getJakartaDateKeyClient(value = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(value);
+}
+function addJakartaDaysClient(dateKey: string, days: number) {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+function formatJakartaDayLabel(dateKey: string) {
+  return new Date(`${dateKey}T12:00:00+07:00`).toLocaleDateString("id-ID", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    timeZone: "Asia/Jakarta",
+  });
 }
 function getJakartaMonthKeyClient(value = new Date()) {
   return getJakartaDateKeyClient(value).slice(0, 7);
@@ -463,7 +476,7 @@ export default function Home() {
               <Bell size={17} />
               {unreadNotificationCount > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#FF6500] ring-2 ring-[#FFFFFF]" />}
             </button><button title="Refresh" onClick={refreshAll} className="rounded-xl border border-[#9CCED8] bg-[#FFFFFF] p-2.5 text-slate-500 hover:text-teal-700"><RefreshCw size={17} /></button><div className="hidden rounded-xl border border-[#9CCED8] bg-[#FFFFFF] px-3 py-2 text-right sm:block"><p className="text-xs font-semibold">{profile.name || profile.username || "Akun aktif"}</p><p className="text-[11px] text-slate-500">{isAdmin ? "Kepala gudang" : "Petugas"}</p></div></div></header>
-          <div className={`golog-page mx-auto max-w-[1500px] space-y-6 ${active === "overview" ? "p-0 pb-28 md:p-8 md:pb-8" : "p-5 md:p-8"}`}>
+          <div className={`golog-page mx-auto min-w-0 max-w-[1500px] space-y-6 ${active === "overview" ? "p-0 pb-28 md:p-8 md:pb-8" : active === "stock" ? "px-3 py-4 sm:p-5 md:p-8" : "p-5 md:p-8"}`}>
             {active === "overview" && <Overview dashboard={dashboard.data} isAdmin={isAdmin} onGo={go} report={isAdmin ? monthlyReport.data : null} requests={requests.data ?? []} userName={profile.name || profile.username || "Kepala Gudang"} unreadNotificationCount={unreadNotificationCount} onOpenNotifications={() => setNotificationOpen(true)} />}
             {active === "stock" && <StockView stock={stock} isAdmin={isAdmin} items={items} warehouses={warehouses} onCreateItem={(input: any) => createItem.mutate(input)} busy={createItem.isPending} onImport={(rows: any[]) => importItems.mutateAsync({ rows })} importBusy={importItems.isPending} focusItemId={notificationTarget?.nav === "stock" ? notificationTarget.itemId : undefined} />}
             {active === "inbound" && <InboundView items={items} warehouses={warehouses} onSubmit={(input: any) => createInbound.mutate(input)} busy={createInbound.isPending} />}
@@ -1579,6 +1592,25 @@ function MobileUserOverview({
 }
 
 function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onImport, importBusy, focusItemId }: any) {
+  const [selectedLocationKey, setSelectedLocationKey] = useState(isAdmin ? "warehouse" : "");
+  const [historyStartDate, setHistoryStartDate] = useState(() => addJakartaDaysClient(getJakartaDateKeyClient(), -6));
+  const [historyLocationKey, setHistoryLocationKey] = useState(selectedLocationKey);
+  const stockLocationsQuery = trpc.dashboard.stockLocations.useQuery();
+  const availableLocations = stockLocationsQuery.data ?? [];
+  const selectedLocation = availableLocations.find((location) => location.key === selectedLocationKey);
+  const historyQuery = trpc.dashboard.stockHistory.useQuery(
+    { roomId: selectedLocation?.roomId ?? null, startDate: historyStartDate },
+    {
+      enabled: Boolean(selectedLocation),
+      refetchInterval: 30_000,
+      // Keep the prior week visible for date navigation, but never show another location's balance.
+      placeholderData: historyLocationKey === selectedLocationKey ? (previousData) => previousData : undefined,
+    },
+  );
+
+  const todayDateKey = getJakartaDateKeyClient();
+  const historyEndDate = addJakartaDaysClient(historyStartDate, 6);
+  const canMoveToNextHistoryPage = addJakartaDaysClient(historyStartDate, 13) <= todayDateKey;
   const [show, setShow] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -1621,7 +1653,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     URL.revokeObjectURL(url);
   }
 
-  const rows = Array.isArray(stock) ? stock : [];
+  const rows = Array.isArray(historyQuery.data?.rows) ? historyQuery.data.rows : [];
   const itemById = useMemo(
     () => new Map<number, any>((Array.isArray(items) ? items : []).map((item: any) => [Number(item.id), item])),
     [items],
@@ -1632,11 +1664,11 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
   );
   const sourceWarehouses = useMemo(
     () => (Array.isArray(warehouses) ? warehouses : [])
-      .filter((warehouse: any) => warehouse.kind === "source")
+      .filter((warehouse: any) => warehouse.kind === "source" && warehouse.active !== false)
       .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name), "id")),
     [warehouses],
   );
-  const normalizedSearch = search.trim();
+  const normalizedSearch = search.trim().toLocaleLowerCase("id");
 
   const filtered = useMemo(() => rows.filter((row: any) => {
     const quantity = Number(row.movementQty);
@@ -1646,7 +1678,6 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     const isEmpty = quantity <= 0;
     const isLow = quantity > 0 && quantity <= minimum;
     const isSafe = quantity > minimum;
-
     const matchesStatus = statusFilter === "all"
       || (statusFilter === "safe" && isSafe)
       || (statusFilter === "low" && isLow)
@@ -1654,8 +1685,8 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     const matchesWarehouse = !isAdmin || warehouseFilter === "all"
       || (warehouseFilter === "unassigned" && sourceWarehouseId === null)
       || (sourceWarehouseId !== null && String(sourceWarehouseId) === warehouseFilter);
-    const matchesItem = !normalizedSearch || String(row.itemId) === normalizedSearch;
-
+    const itemText = (String(row.name ?? "") + " " + String(row.sku ?? "")).toLocaleLowerCase("id");
+    const matchesItem = !normalizedSearch || itemText.includes(normalizedSearch);
     return matchesStatus && matchesWarehouse && matchesItem;
   }), [rows, itemById, normalizedSearch, statusFilter, warehouseFilter, isAdmin]);
 
@@ -1688,6 +1719,20 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
   const openingStockTotal = preview?.rows.reduce((sum, row) => sum + row.initialStockQty, 0) ?? 0;
 
   useEffect(() => {
+    if (!availableLocations.length) return;
+    if (!availableLocations.some((location) => location.key === selectedLocationKey)) {
+      const defaultLocation = isAdmin
+        ? availableLocations.find((location) => location.key === "warehouse") ?? availableLocations[0]
+        : availableLocations[0];
+      setSelectedLocationKey(defaultLocation.key);
+    }
+  }, [availableLocations, isAdmin, selectedLocationKey]);
+
+  useEffect(() => {
+    if (historyQuery.isSuccess && !historyQuery.isPlaceholderData) setHistoryLocationKey(selectedLocationKey);
+  }, [historyQuery.isSuccess, historyQuery.isPlaceholderData, selectedLocationKey]);
+
+  useEffect(() => {
     setVisibleCount(50);
   }, [search, statusFilter, warehouseFilter, sortBy]);
 
@@ -1699,292 +1744,324 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
     if (targetIndex >= visibleCount) setVisibleCount(Math.ceil((targetIndex + 1) / 50) * 50);
     setExpanded(targetId);
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-      document.getElementById(`stock-item-${targetId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById("stock-item-" + targetId)?.scrollIntoView({ behavior: "smooth", block: "center" });
     }));
   }, [focusItemId, sortedFiltered, visibleCount]);
 
   return (
     <div className="space-y-5">
-      <Card className="overflow-visible">
-        <CardHeader className="border-b border-[#9CCED8]/60 pb-5">
-          <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-            <div className="max-w-2xl">
-              <p className="golog-kicker">Inventory workspace</p>
-              <CardTitle className="mt-1">{isAdmin ? "Stok Gudang Pusat" : "Stok Ruangan"}</CardTitle>
-              <p className="mt-2 text-sm leading-6 text-[#315563]">
-                {isAdmin
-                  ? "Pantau saldo BMHP Gudang Pusat dan prioritaskan barang yang sudah menyentuh batas minimum."
-                  : "Pantau saldo BMHP yang tersedia di ruangan Anda sebelum membuat permintaan baru."}
+      <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <p className="golog-kicker">Inventory workspace</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[#07304A] sm:text-[28px]">Stok Barang</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
+            Pantau saldo, temukan barang, dan lihat perubahan stok harian tanpa berpindah daftar.
+          </p>
+        </div>
+        {isAdmin && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="h-10" onClick={() => { setShowImport(!showImport); setShow(false); }}>
+              <Upload size={16} className="mr-2" />
+              {showImport ? "Tutup impor" : "Impor Excel"}
+            </Button>
+            <Button className="h-10" onClick={() => { setShow(!show); setShowImport(false); }}>
+              <PackagePlus size={16} className="mr-2" />
+              {show ? "Tutup form" : "Tambah barang"}
+            </Button>
+          </div>
+        )}
+      </section>
+
+      <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-[minmax(240px,1fr)_auto] sm:items-center sm:p-5">
+        <div className="min-w-0">
+          <label htmlFor="stock-location-select" className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Lokasi stok</label>
+          <select
+            id="stock-location-select"
+            value={selectedLocationKey}
+            onChange={(event) => setSelectedLocationKey(event.target.value)}
+            disabled={stockLocationsQuery.isLoading || !availableLocations.length}
+            className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-semibold text-[#07304A] outline-none transition focus:border-[#16859A] focus:bg-white focus:ring-2 focus:ring-[#16859A]/10 disabled:opacity-60"
+          >
+            {availableLocations.map((location) => (
+              <option key={location.key} value={location.key}>{location.name}{location.code ? " · " + location.code : ""}</option>
+            ))}
+          </select>
+          {!isAdmin && <p className="mt-1.5 text-xs text-slate-400">Pilihan lokasi mengikuti akses ruangan akun Anda.</p>}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-slate-500 sm:justify-end">
+          <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          <span>{selectedLocation?.name ?? (stockLocationsQuery.isLoading ? "Memuat lokasi…" : "Lokasi belum dipilih")}</span>
+        </div>
+      </section>
+
+      {stockLocationsQuery.isError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          Gagal memuat daftar lokasi. <Button size="sm" variant="outline" onClick={() => stockLocationsQuery.refetch()}>Coba lagi</Button>
+        </div>
+      )}
+      {!stockLocationsQuery.isLoading && !stockLocationsQuery.isError && !availableLocations.length && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">Tidak ada lokasi aktif yang dapat diakses akun ini.</div>
+      )}
+
+      {showImport && isAdmin && (
+        <section className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+            <div>
+              <h2 className="font-semibold text-[#07304A]">Impor barang & stok awal</h2>
+              <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">
+                Upload .xlsx, .xls, atau .csv. SKU baru ditambahkan dan SKU yang sudah ada diperbarui. Kolom Stok Awal mencatat saldo pembuka sebagai mutasi masuk. Jika SKU sudah punya riwayat mutasi, isi Stok Awal 0 atau kosong agar saldo tidak tergandakan. Seluruh impor dibatalkan jika ada error.
               </p>
             </div>
-
-            {isAdmin && (
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => setShowImport(!showImport)}>
-                  <Upload size={16} className="mr-2" />
-                  {showImport ? "Tutup impor" : "Impor Excel"}
-                </Button>
-                <Button onClick={() => setShow(!show)}>
-                  <PackagePlus size={16} className="mr-2" />
-                  {show ? "Tutup form" : "Tambah barang"}
-                </Button>
-              </div>
-            )}
+            <Button variant="outline" size="sm" onClick={downloadTemplate}>Unduh template CSV + stok awal</Button>
           </div>
-        </CardHeader>
-
-        <CardContent className="pt-5">
-          {showImport && isAdmin && (
-            <div className="mb-6 rounded-2xl border-2 border-[#9CCED8] bg-[#F4FAFC]/45 p-5 shadow-[inset_0_0_0_2px_rgba(255,250,240,0.55)]">
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <div>
-                  <p className="font-semibold text-[#07304A]">Impor barang & stok awal</p>
-                  <p className="mt-1 text-xs leading-5 text-[#315563]">Upload .xlsx, .xls, atau .csv. SKU baru ditambahkan dan SKU yang sudah ada diperbarui. Kolom Stok Awal mencatat saldo pembuka di gudang sumber sebagai mutasi masuk. Jika SKU sudah punya riwayat mutasi, isi Stok Awal 0 atau kosong agar saldo tidak tergandakan. Kode gudang sumber yang kosong mempertahankan penetapan SKU lama; SKU baru akan belum memiliki sumber. Seluruh impor dibatalkan jika ada error.</p>
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <Input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => event.target.files?.[0] && handleImportFile(event.target.files[0])} />
+            {fileName && <p className="mt-2 text-xs text-slate-500">File dipilih: <strong>{fileName}</strong></p>}
+          </div>
+          {preview && (
+            <div className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Baris terbaca</p><p className="mt-1 text-lg font-semibold text-[#07304A]">{preview.rows.length}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Error</p><p className="mt-1 text-lg font-semibold text-rose-700">{preview.errors.length}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">SKU duplikat</p><p className="mt-1 text-lg font-semibold text-amber-700">{preview.duplicateSkus.length}</p></div>
+              </div>
+              {preview.errors.length > 0 && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                  {preview.errors.slice(0, 8).map((error, index) => <p key={index}>Baris {error.rowNumber} · {error.field}: {error.message}</p>)}
+                  {preview.errors.length > 8 && <p className="mt-1">+ {preview.errors.length - 8} error lainnya.</p>}
                 </div>
-                <Button variant="outline" size="sm" onClick={downloadTemplate}>Unduh template CSV + stok awal</Button>
-              </div>
-
-              <div className="mt-4 rounded-xl border border-[#9CCED8] bg-[#FFFFFF] p-3">
-                <Input type="file" accept=".xlsx,.xls,.csv" onChange={(e) => e.target.files?.[0] && handleImportFile(e.target.files[0])} />
-                {fileName && <p className="mt-2 text-xs text-[#315563]">File dipilih: <strong>{fileName}</strong></p>}
-              </div>
-
-              {preview && (
-                <div className="mt-4 space-y-3">
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div className="golog-panel-soft rounded-xl p-3"><p className="text-xs text-[#55727C]">Baris terbaca</p><p className="mt-1 text-lg font-semibold">{preview.rows.length}</p></div>
-                    <div className="golog-panel-soft rounded-xl p-3"><p className="text-xs text-[#55727C]">Error</p><p className="mt-1 text-lg font-semibold">{preview.errors.length}</p></div>
-                    <div className="golog-panel-soft rounded-xl p-3"><p className="text-xs text-[#55727C]">SKU duplikat</p><p className="mt-1 text-lg font-semibold">{preview.duplicateSkus.length}</p></div>
-                  </div>
-
-                  {preview.errors.length > 0 && (
-                    <div className="rounded-xl border border-[#FFD1C2] bg-[#f8e3de] p-3 text-sm text-[#D94A1A]">
-                      {preview.errors.slice(0, 8).map((error, i) => <p key={i}>Baris {error.rowNumber} · {error.field}: {error.message}</p>)}
-                      {preview.errors.length > 8 && <p className="mt-1">+ {preview.errors.length - 8} error lainnya.</p>}
-                    </div>
-                  )}
-
-                  {canImport && (
-                    <div className="flex flex-col gap-3 rounded-xl border border-[#FFD500] bg-[#E6F4F7] p-3 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-sm text-[#004E9B]">Semua {preview.rows.length} baris lolos validasi. {openingStockRows} barang memiliki Stok Awal; akumulasi kuantitas {formatNumber(openingStockTotal)} (mengikuti satuan tiap barang).</p>
-                      <Button disabled={importBusy} onClick={() => {
-                        void (async () => {
-                          try {
-                            await onImport(preview.rows);
-                            setPreview(null);
-                            setFileName("");
-                            setShowImport(false);
-                          } catch {
-                            // Parent mutation displays the server error; keep preview available for retry.
-                          }
-                        })();
-                      }}>{importBusy ? "Mengimpor…" : "Impor barang + stok awal"}</Button>
-                    </div>
-                  )}
+              )}
+              {canImport && (
+                <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-sm text-emerald-900">Semua {preview.rows.length} baris lolos validasi. {openingStockRows} barang memiliki Stok Awal; akumulasi kuantitas {formatNumber(openingStockTotal)}.</p>
+                  <Button disabled={importBusy} onClick={() => {
+                    void (async () => {
+                      try {
+                        await onImport(preview.rows);
+                        setPreview(null);
+                        setFileName("");
+                        setShowImport(false);
+                      } catch {
+                        // Parent mutation displays the server error; keep preview available for retry.
+                      }
+                    })();
+                  }}>{importBusy ? "Mengimpor…" : "Impor barang + stok awal"}</Button>
                 </div>
               )}
             </div>
           )}
+        </section>
+      )}
 
-          {show && (
-            <div className="mb-6 rounded-2xl border-2 border-[#9CCED8] bg-[#F4FAFC]/45 p-5 shadow-[inset_0_0_0_2px_rgba(255,250,240,0.55)]">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div>
-                  <p className="font-semibold text-[#07304A]">Tambah master barang</p>
-                  <p className="mt-1 text-xs text-[#315563]">Tetapkan SKU dan minimum stok agar monitoring segera aktif.</p>
-                </div>
-              </div>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                <Field label="SKU"><Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} placeholder="FAR-001" /></Field>
-                <Field label="Nama barang"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Sarung tangan" /></Field>
-                <Field label="Satuan"><Input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} placeholder="box" /></Field>
-                <Field label="Kategori"><Input value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Alat kesehatan" /></Field>
-                <Field label="Minimum stok"><Input type="number" min="0" value={form.minStock} onChange={(e) => setForm({ ...form, minStock: e.target.value })} /></Field>
-                <div className="flex items-end">
-                  <Button className="w-full" disabled={busy || !form.sku || !form.name} onClick={() => onCreateItem({ ...form, minStock: Number(form.minStock), sourceWarehouseId: form.sourceWarehouseId ? Number(form.sourceWarehouseId) : null })}>
-                    <PackagePlus size={16} className="mr-2" />
-                    Simpan master barang
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <button type="button" onClick={() => setStatusFilter("all")} className={`rounded-2xl border p-4 text-left transition hover:-translate-y-0.5 ${statusFilter === "all" ? "border-[#07304A] bg-[#E6F4F7]" : "border-[#9CCED8] bg-white"}`}>
-              <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#55727C]">Total barang</p>
-              <p className="mt-2 text-3xl font-semibold tracking-tight text-[#07304A]">{formatNumber(rows.length)}</p>
-              <p className="mt-1 text-xs text-[#315563]">klik untuk lihat semua</p>
-            </button>
-            <button type="button" onClick={() => setStatusFilter(statusFilter === "safe" ? "all" : "safe")} className={`rounded-2xl border p-4 text-left transition hover:-translate-y-0.5 ${statusFilter === "safe" ? "border-[#18794E] bg-[#EAF7EF]" : "border-[#C8E5D1] bg-white"}`}>
-              <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#18794E]">Aman</p>
-              <p className="mt-2 text-3xl font-semibold tracking-tight text-[#18794E]">{formatNumber(safeCount)}</p>
-              <p className="mt-1 text-xs text-[#315563]">di atas minimum</p>
-            </button>
-            <button type="button" onClick={() => setStatusFilter(statusFilter === "low" ? "all" : "low")} className={`rounded-2xl border p-4 text-left transition hover:-translate-y-0.5 ${statusFilter === "low" ? "border-[#B76E00] bg-[#FFF6D6]" : "border-[#F3D59B] bg-white"}`}>
-              <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#B76E00]">Stok menipis</p>
-              <p className="mt-2 text-3xl font-semibold tracking-tight text-[#8A4B08]">{formatNumber(lowCount)}</p>
-              <p className="mt-1 text-xs text-[#8A4B08]">masih ada, ≤ minimum</p>
-            </button>
-            <button type="button" onClick={() => setStatusFilter(statusFilter === "empty" ? "all" : "empty")} className={`rounded-2xl border p-4 text-left transition hover:-translate-y-0.5 ${statusFilter === "empty" ? "border-[#B42318] bg-[#FEECEB]" : "border-[#F4C7C3] bg-white"}`}>
-              <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#B42318]">Stok kosong</p>
-              <p className="mt-2 text-3xl font-semibold tracking-tight text-[#B42318]">{formatNumber(emptyCount)}</p>
-              <p className="mt-1 text-xs text-[#B42318]">saldo 0 atau kurang</p>
-            </button>
+      {show && isAdmin && (
+        <section className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-4">
+            <h2 className="font-semibold text-[#07304A]">Tambah master barang</h2>
+            <p className="mt-1 text-xs text-slate-500">Lengkapi identitas barang dan tetapkan gudang sumbernya.</p>
           </div>
-
-          <div className="mt-5 rounded-2xl border border-[#9CCED8] bg-[#F4FAFC]/55 p-3 sm:p-4">
-            <div className="flex flex-col gap-3 lg:flex-row">
-              <div className="relative z-20 min-w-0 flex-1">
-                <SearchableChoice
-                  ariaLabel="Cari barang pada daftar stok"
-                  value={search}
-                  onChange={setSearch}
-                  placeholder="Klik untuk pilih barang atau ketik nama/SKU…"
-                  className="h-11 w-full rounded-lg border border-[#9CCED8] bg-white px-3 pl-10 text-sm text-[#07304A]"
-                  options={[
-                    { value: "", label: "Semua barang" },
-                    ...Array.from(new Map(rows.map((row: any) => [Number(row.itemId), row])).values())
-                      .sort((a: any, b: any) => {
-                        const nameDiff = String(a.name ?? "").localeCompare(String(b.name ?? ""), "id");
-                        return nameDiff || String(a.sku ?? "").localeCompare(String(b.sku ?? ""), "id");
-                      })
-                      .map((row: any) => ({
-                        value: String(row.itemId),
-                        label: `${row.name ?? "Barang"}${row.sku ? " · " + row.sku : ""}`,
-                      })),
-                  ]}
-                />
-                <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#55727C]" />
-              </div>
-              {isAdmin && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="sr-only" htmlFor="stock-warehouse-filter">Gudang sumber</label>
-                  <SearchableChoice
-                    ariaLabel="Filter gudang sumber stok"
-                    value={warehouseFilter}
-                    onChange={setWarehouseFilter}
-                    placeholder="Cari gudang sumber…"
-                    className="h-11 min-w-40 flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 text-sm text-[#07304A] sm:flex-none"
-                    options={[{ value: "all", label: "Semua gudang sumber" }, ...sourceWarehouses.map((warehouse: any) => ({ value: String(warehouse.id), label: warehouse.name })), { value: "unassigned", label: "Belum ditetapkan" }]}
-                  />
-                  <label className="sr-only" htmlFor="stock-sort-filter">Urutan</label>
-                  <select id="stock-sort-filter" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="h-11 min-w-36 flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 text-sm text-[#07304A] sm:flex-none">
-                    <option value="name">Nama A–Z</option>
-                    <option value="warehouse">Gudang sumber A–Z</option>
-                    <option value="stock-asc">Stok terendah</option>
-                    <option value="stock-desc">Stok tertinggi</option>
-                  </select>
-                </div>
-              )}
-            </div>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-[#315563]">
-                Menampilkan <strong>{formatNumber(Math.min(visibleCount, sortedFiltered.length))}</strong> dari <strong>{formatNumber(sortedFiltered.length)}</strong> hasil, total {formatNumber(rows.length)} barang.
-              </p>
-              {hasActiveFilters && (
-                <button type="button" onClick={() => { setSearch(""); setStatusFilter("all"); setWarehouseFilter("all"); setSortBy("name"); }} className="rounded-lg px-2 py-1 text-xs font-semibold text-[#004E9B] hover:bg-white">
-                  Reset filter
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-2">
-            {visibleRows.map((row: any) => {
-              const low = Number(row.movementQty) <= Number(row.minStock);
-              const open = expanded === Number(row.itemId);
-              const stockQty = Number(row.movementQty);
-              const minQty = Number(row.minStock);
-              const sourceItem = itemById.get(Number(row.itemId));
-              const sourceWarehouse = sourceItem?.sourceWarehouseId == null ? undefined : warehouseById.get(Number(sourceItem.sourceWarehouseId));
-              const sourceWarehouseLabel = sourceWarehouse?.name ?? "Belum ditetapkan";
-              const coverage = minQty > 0 ? Math.min(100, Math.max(0, (stockQty / minQty) * 100)) : stockQty > 0 ? 100 : 0;
-
-              return (
-                <div id={`stock-item-${row.itemId}`} key={row.itemId} className={`overflow-hidden rounded-2xl border-2 bg-[#FFFFFF] shadow-[inset_0_0_0_2px_rgba(255,250,240,0.45)] ${Number(focusItemId) === Number(row.itemId) ? "border-[#0091B9] ring-2 ring-[#FFD500] ring-offset-2" : "border-[#9CCED8]"}`}>
-                  <button
-                    type="button"
-                    onClick={() => setExpanded(open ? null : Number(row.itemId))}
-                    className="flex w-full items-center gap-4 p-4 text-left transition hover:bg-[#F4FAFC]/55 sm:p-5"
-                  >
-                    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#BAE4F0] text-[#6b573f]">
-                      <Boxes size={20} />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate font-semibold text-[#07304A]">{row.name}</p>
-                        <Badge className={low ? "border-[#FFB45C] bg-[#FFF6D6] text-[#FF6500]" : "border-[#FFD500] bg-[#E6F4F7] text-[#004E9B]"}>
-                          {low ? "Perlu cek" : "Aman"}
-                        </Badge>
-                      </div>
-                      <p className="mt-1 truncate text-xs text-[#55727C]">{row.sku} · {row.unit}</p>
-                      <p className="mt-1 truncate text-xs font-semibold text-[#087E8B]">Gudang sumber: {sourceWarehouseLabel}</p>
-                      <div className="mt-3 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-[#dfd1a7]">
-                        <div className={`h-full rounded-full ${low ? "bg-[#FF6500]" : "bg-[#0091B9]"}`} style={{ width: `${coverage}%` }} />
-                      </div>
-                    </div>
-
-                    <div className="shrink-0 text-right">
-                      <p className={`text-xl font-semibold tracking-tight ${low ? "text-[#FF6500]" : "text-[#07304A]"}`}>{formatNumber(stockQty)}</p>
-                      <p className="text-[11px] text-[#55727C]">{row.unit}</p>
-                      <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#9b8974]">min {formatNumber(minQty)}</p>
-                    </div>
-
-                    <ChevronRight size={18} className={`shrink-0 text-[#55727C] transition-transform ${open ? "rotate-90" : ""}`} />
-                  </button>
-
-                  {open && (
-                    <div className="border-t-2 border-[#9CCED8]/55 bg-[#F4FAFC]/45 px-4 pb-4 pt-3 sm:px-5">
-                      <div className="grid gap-3 sm:grid-cols-3">
-                        <div className="golog-panel-soft rounded-xl p-3">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#55727C]">SKU</p>
-                          <p className="mt-1 text-sm font-semibold text-[#07304A]">{row.sku}</p>
-                        </div>
-                        <div className="golog-panel-soft rounded-xl p-3">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#55727C]">Minimum</p>
-                          <p className="mt-1 text-sm font-semibold text-[#07304A]">{formatNumber(minQty)} {row.unit}</p>
-                        </div>
-                        <div className="golog-panel-soft rounded-xl p-3">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#55727C]">Status</p>
-                          <p className="mt-1 text-sm font-semibold text-[#07304A]">{low ? "Sudah menyentuh batas minimum." : "Masih di atas batas minimum."}</p>
-                        </div>
-                      </div>
-                      <div className="mt-3 flex flex-col gap-2 text-xs text-[#315563] sm:flex-row sm:items-center sm:justify-between">
-                        <span>Gudang sumber: <strong>{sourceWarehouseLabel}</strong>{sourceWarehouse?.code ? ` · ${sourceWarehouse.code}` : ""}</span>
-                        <span>Saldo diperbarui dari pergerakan stok.</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {!sortedFiltered.length && (
-              <Card className="border border-[#9CCED8] shadow-sm">
-                <CardContent>
-                  <EmptyState title={rows.length ? "Barang tidak ditemukan" : "Master barang masih kosong"} text={rows.length ? "Coba ubah kata pencarian, pilih gudang sumber lain, atau reset filter." : isAdmin ? "Tambahkan master barang terlebih dahulu." : "Belum ada data stok."} />
-                </CardContent>
-              </Card>
-            )}
-          </div>
-
-          {visibleCount < sortedFiltered.length && (
-            <div className="mt-4 flex justify-center">
-              <Button variant="outline" onClick={() => setVisibleCount((current) => Math.min(current + 50, sortedFiltered.length))}>
-                Tampilkan {formatNumber(Math.min(50, sortedFiltered.length - visibleCount))} barang lagi
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <Field label="SKU"><Input value={form.sku} onChange={(event) => setForm({ ...form, sku: event.target.value })} placeholder="FAR-001" /></Field>
+            <Field label="Nama barang"><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Sarung tangan" /></Field>
+            <Field label="Satuan"><Input value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })} placeholder="box" /></Field>
+            <Field label="Gudang sumber">
+              <select value={form.sourceWarehouseId} onChange={(event) => setForm({ ...form, sourceWarehouseId: event.target.value })} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-[#07304A]">
+                <option value="">Belum ditetapkan</option>
+                {sourceWarehouses.map((warehouse: any) => <option key={warehouse.id} value={String(warehouse.id)}>{warehouse.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Minimum stok"><Input type="number" min="0" value={form.minStock} onChange={(event) => setForm({ ...form, minStock: event.target.value })} /></Field>
+            <div className="flex items-end">
+              <Button className="w-full" disabled={busy || !form.sku.trim() || !form.name.trim()} onClick={() => onCreateItem({ ...form, minStock: Number(form.minStock), sourceWarehouseId: form.sourceWarehouseId ? Number(form.sourceWarehouseId) : null })}>
+                <PackagePlus size={16} className="mr-2" />Simpan master barang
               </Button>
             </div>
-          )}
+          </div>
+        </section>
+      )}
 
-          {rows.length > 0 && (
-            <p className="mt-4 rounded-xl border border-[#9CCED8]/70 bg-[#F4FAFC]/40 px-3 py-2 text-xs leading-5 text-[#315563]">
-              Saldo stok adalah informasi pemantauan. Perubahan stok tetap dilakukan melalui <strong>Barang Masuk</strong>, <strong>Permintaan</strong>, atau <strong>Stock Opname</strong> sesuai wewenang.
-            </p>
+      {historyQuery.data && (
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <button type="button" onClick={() => setStatusFilter("all")} className={"rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md " + (statusFilter === "all" ? "border-[#16859A] ring-2 ring-[#16859A]/10" : "border-slate-200")}>
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold text-slate-500">Total barang</span><Boxes size={17} className="text-slate-400" /></div>
+            <p className="mt-2 text-3xl font-semibold tracking-tight text-[#07304A]">{formatNumber(rows.length)}</p>
+            <p className="mt-1 text-xs text-slate-400">Klik untuk tampilkan semua</p>
+          </button>
+          <button type="button" onClick={() => setStatusFilter(statusFilter === "safe" ? "all" : "safe")} className={"rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md " + (statusFilter === "safe" ? "border-emerald-500 ring-2 ring-emerald-500/10" : "border-slate-200")}>
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold text-emerald-700">Aman</span><ShieldCheck size={17} className="text-emerald-500" /></div>
+            <p className="mt-2 text-3xl font-semibold tracking-tight text-emerald-700">{formatNumber(safeCount)}</p>
+            <p className="mt-1 text-xs text-slate-400">Saldo di atas minimum</p>
+          </button>
+          <button type="button" onClick={() => setStatusFilter(statusFilter === "low" ? "all" : "low")} className={"rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md " + (statusFilter === "low" ? "border-amber-500 ring-2 ring-amber-500/10" : "border-slate-200")}>
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold text-amber-700">Stok menipis</span><Activity size={17} className="text-amber-500" /></div>
+            <p className="mt-2 text-3xl font-semibold tracking-tight text-amber-700">{formatNumber(lowCount)}</p>
+            <p className="mt-1 text-xs text-slate-400">Masih ada, tetapi ≤ minimum</p>
+          </button>
+          <button type="button" onClick={() => setStatusFilter(statusFilter === "empty" ? "all" : "empty")} className={"rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md " + (statusFilter === "empty" ? "border-rose-500 ring-2 ring-rose-500/10" : "border-slate-200")}>
+            <div className="flex items-center justify-between"><span className="text-xs font-semibold text-rose-700">Stok kosong</span><X size={17} className="text-rose-500" /></div>
+            <p className="mt-2 text-3xl font-semibold tracking-tight text-rose-700">{formatNumber(emptyCount)}</p>
+            <p className="mt-1 text-xs text-slate-400">Saldo 0 atau kurang</p>
+          </button>
+        </section>
+      )}
+
+      <section className="stock-history-panel min-w-0 w-full max-w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="border-b border-slate-200 p-4 sm:p-5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-[#07304A]">Daftar stok & riwayat saldo</h2>
+              <p className="mt-1 text-xs text-slate-500">Satu baris untuk satu barang. Geser ke samping untuk melihat tanggal lain.</p>
+            </div>
+            {historyQuery.data && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mr-1 text-xs text-slate-500">{formatJakartaDayLabel(historyQuery.data.dates[0]?.date ?? historyStartDate)} – {formatJakartaDayLabel(historyQuery.data.dates[6]?.date ?? historyEndDate)}</span>
+                <Button type="button" variant="outline" size="icon" className="h-9 w-9" aria-label="Tujuh hari sebelumnya" onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, -7))}>
+                  <span aria-hidden="true">←</span>
+                </Button>
+                <Button type="button" variant="outline" size="icon" className="h-9 w-9" aria-label="Tujuh hari berikutnya" disabled={!canMoveToNextHistoryPage} onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, 7))}>
+                  <span aria-hidden="true">→</span>
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 grid gap-2 lg:grid-cols-[minmax(240px,1fr)_minmax(170px,220px)_minmax(150px,180px)_auto]">
+            <div className="relative min-w-0">
+              <Search size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Input aria-label="Cari nama barang atau SKU" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari nama barang atau SKU…" className="h-10 w-full rounded-xl border-slate-200 bg-slate-50 pl-9 text-sm focus:bg-white" />
+            </div>
+            {isAdmin && (
+              <SearchableChoice
+                ariaLabel="Filter gudang sumber stok"
+                value={warehouseFilter}
+                onChange={setWarehouseFilter}
+                placeholder="Semua gudang sumber"
+                className="h-10 w-full rounded-xl border-slate-200 bg-slate-50 px-3 text-sm text-[#07304A]"
+                options={[{ value: "all", label: "Semua gudang sumber" }, ...sourceWarehouses.map((warehouse: any) => ({ value: String(warehouse.id), label: warehouse.name })), { value: "unassigned", label: "Belum ditetapkan" }]}
+              />
+            )}
+            <select aria-label="Urutkan barang" value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)} className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-[#07304A] outline-none focus:border-[#16859A] focus:bg-white">
+              <option value="name">Nama A–Z</option>
+              <option value="warehouse">Gudang sumber A–Z</option>
+              <option value="stock-asc">Stok terendah</option>
+              <option value="stock-desc">Stok tertinggi</option>
+            </select>
+            {hasActiveFilters && (
+              <Button type="button" variant="ghost" className="h-10 px-3 text-xs text-slate-500" onClick={() => { setSearch(""); setStatusFilter("all"); setWarehouseFilter("all"); setSortBy("name"); }}>
+                Reset filter
+              </Button>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>Menampilkan <strong className="text-[#07304A]">{formatNumber(Math.min(visibleCount, sortedFiltered.length))}</strong> dari <strong className="text-[#07304A]">{formatNumber(sortedFiltered.length)}</strong> hasil · {formatNumber(rows.length)} barang di lokasi ini</span>
+            <span className="inline-flex items-center gap-1.5" aria-live="polite">
+              {historyQuery.isPlaceholderData ? (
+                <><RefreshCw size={12} className="animate-spin text-[#16859A]" />Memuat periode baru…</>
+              ) : historyQuery.data ? (
+                <>Diperbarui {new Date(historyQuery.data.lastUpdatedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" })} WIB</>
+              ) : null}
+            </span>
+          </div>
+        </div>
+
+        {stockLocationsQuery.isLoading && <div className="p-8 text-center text-sm text-slate-500">Memuat pilihan lokasi…</div>}
+        {selectedLocation && historyQuery.isLoading && !historyQuery.data && <div className="p-8 text-center text-sm text-slate-500">Memuat saldo dan riwayat tujuh hari…</div>}
+        {selectedLocation && historyQuery.isError && (
+          <div className="m-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+            Gagal memuat saldo stok. <Button size="sm" variant="outline" onClick={() => historyQuery.refetch()}>Coba lagi</Button>
+          </div>
+        )}
+        {historyQuery.data && (
+          <div aria-busy={historyQuery.isPlaceholderData} className="stock-history-scroll max-h-[min(62vh,680px)] w-full min-w-0 touch-pan-x overflow-auto overscroll-x-contain overscroll-y-contain">
+            <table className="stock-history-table border-separate border-spacing-0 text-sm">
+              <thead>
+                <tr>
+                  <th className="stock-history-name-col sticky left-0 top-0 z-40 border-b border-r border-slate-200 bg-slate-100 px-2.5 py-3 text-left text-[11px] font-semibold text-slate-600 sm:px-4 sm:text-xs">Nama barang</th>
+                  <th className="stock-history-sku-col sticky top-0 z-40 border-b border-r border-slate-200 bg-slate-100 px-2 py-3 text-left text-[11px] font-semibold text-slate-600 sm:px-3 sm:text-xs">SKU</th>
+                  {historyQuery.data.dates.map((date) => (
+                    <th key={date.date} className={"stock-history-day-col sticky top-0 z-30 border-b border-r border-slate-200 px-1 py-3 text-center text-[10px] font-semibold sm:px-2 sm:text-xs " + (date.isToday ? "bg-[#E6F4F7] text-[#087E8B]" : "bg-slate-50 text-slate-600")}>
+                      <span className="block">{formatJakartaDayLabel(date.date)}</span>
+                      {date.isToday && <span className="mt-0.5 block text-[10px] font-bold uppercase tracking-wide text-[#087E8B]">Hari ini</span>}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.map((row: any) => {
+                  const item = itemById.get(Number(row.itemId));
+                  const sourceWarehouse = item?.sourceWarehouseId == null ? undefined : warehouseById.get(Number(item.sourceWarehouseId));
+                  const sourceWarehouseLabel = sourceWarehouse?.name ?? "Belum ditetapkan";
+                  const quantity = Number(row.movementQty);
+                  const minimum = Number(row.minStock);
+                  const status = quantity <= 0 ? "Kosong" : quantity <= minimum ? "Menipis" : "Aman";
+                  const isExpanded = expanded === Number(row.itemId);
+                  return (
+                    <Fragment key={row.itemId}>
+                      <tr id={"stock-item-" + row.itemId} key={row.itemId} className="group">
+                        <td className="stock-history-name-col sticky left-0 z-20 border-b border-r border-slate-100 bg-white px-2.5 py-2.5 shadow-[2px_0_3px_rgba(7,48,74,0.04)] group-hover:bg-slate-50 sm:px-4">
+                          <button type="button" aria-expanded={isExpanded} onClick={() => setExpanded(isExpanded ? null : Number(row.itemId))} className="flex w-full min-w-0 items-center gap-2 text-left">
+                            <span className="min-w-0 flex-1">
+                              <span className="block line-clamp-2 whitespace-normal break-words text-[11px] font-semibold leading-4 text-[#07304A] sm:text-[13px]" title={row.name}>{row.name}</span>
+                              <span className="mt-1 block line-clamp-2 whitespace-normal break-words text-[9px] leading-3 text-slate-500 sm:text-[10px]">{row.unit} · {sourceWarehouseLabel}</span>
+                            </span>
+                            <ChevronRight size={15} className={"shrink-0 text-slate-400 transition-transform " + (isExpanded ? "rotate-90" : "")} />
+                          </button>
+                        </td>
+                        <td className="stock-history-sku-col sticky z-20 border-b border-r border-slate-100 bg-white px-2 py-2.5 text-[10px] text-slate-600 shadow-[2px_0_3px_rgba(7,48,74,0.04)] group-hover:bg-slate-50 sm:px-3 sm:text-xs">
+                          <span className="block whitespace-normal break-all leading-4" title={row.sku ?? ""}>{row.sku || "—"}</span>
+                        </td>
+                        {historyQuery.data.dates.map((date, index) => {
+                          const balance = Number(row.balances?.[index] ?? 0);
+                          const isToday = Boolean(date.isToday);
+                          const tone = balance <= 0 ? "text-rose-700" : balance <= minimum ? "text-amber-700" : "text-slate-700";
+                          return (
+                            <td key={date.date} className={"stock-history-day-col border-b border-r border-slate-100 px-1 py-2.5 text-center tabular-nums sm:px-2 " + (isToday ? "bg-[#F0FAFB] " : "bg-white ") + tone}>
+                              <span className={"inline-flex min-w-8 justify-center rounded-md px-1 py-1 text-[10px] sm:min-w-10 sm:px-1.5 sm:text-xs " + (isToday ? "font-bold" : balance <= 0 || balance <= minimum ? "font-semibold" : "font-medium")}>
+                                {formatNumber(balance)}
+                              </span>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {isExpanded && (
+                        <tr key={"detail-" + row.itemId}>
+                          <td colSpan={9} className="border-b border-slate-200 bg-slate-50 px-5 py-3">
+                            <div className="grid gap-3 text-xs sm:grid-cols-3">
+                              <div><span className="text-slate-400">Gudang sumber</span><p className="mt-1 font-semibold text-slate-700">{sourceWarehouseLabel}{sourceWarehouse?.code ? " · " + sourceWarehouse.code : ""}</p></div>
+                              <div><span className="text-slate-400">Saldo saat ini</span><p className="mt-1 font-semibold text-[#07304A]">{formatNumber(quantity)} {row.unit}</p></div>
+                              <div><span className="text-slate-400">Batas minimum · Status</span><p className="mt-1 font-semibold text-slate-700">{formatNumber(minimum)} {row.unit} · {status}</p></div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+                {!visibleRows.length && (
+                  <tr><td colSpan={9} className="px-4 py-12 text-center text-sm text-slate-500">{rows.length ? "Tidak ada barang yang cocok dengan pencarian atau filter." : "Belum ada data stok untuk lokasi ini."}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {!historyQuery.data && !historyQuery.isLoading && !historyQuery.isError && selectedLocation && (
+          <div className="p-8 text-center text-sm text-slate-500">Belum ada data saldo untuk ditampilkan.</div>
+        )}
+        <div className="flex flex-col gap-2 border-t border-slate-100 px-4 py-3 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+          <span>Nama barang dan SKU tetap terlihat saat tabel digeser ke samping.</span>
+          {visibleCount < sortedFiltered.length && (
+            <Button variant="outline" size="sm" onClick={() => setVisibleCount((current) => Math.min(current + 50, sortedFiltered.length))}>
+              Tampilkan {formatNumber(Math.min(50, sortedFiltered.length - visibleCount))} barang lagi
+            </Button>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
+
+      {rows.length > 0 && (
+        <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs leading-5 text-slate-500">
+          Saldo stok adalah informasi pemantauan. Perubahan stok tetap dilakukan melalui <strong>Barang Masuk</strong>, <strong>Permintaan</strong>, atau <strong>Stock Opname</strong> sesuai wewenang.
+        </p>
+      )}
     </div>
   );
 }
