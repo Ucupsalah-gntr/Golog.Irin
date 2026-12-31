@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { systemRouter } from "./_core/systemRouter.ts";
 import { adminProcedure, protectedProcedure, publicProcedure, router } from "./_core/trpc.ts";
@@ -356,11 +356,118 @@ export const appRouter = router({
 
       return getDashboardData("user", roomId, ctx.user.id);
     }),
-    roomStocks: adminProcedure.query(async () => {
+    stockLocations: protectedProcedure.query(async ({ ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
-      const activeRooms = await db.select({ id: rooms.id, name: rooms.name, code: rooms.code }).from(rooms).where(eq(rooms.active, true)).orderBy(rooms.name);
-      return Promise.all(activeRooms.map(async (room) => ({ ...room, stock: await getRoomStockRows(room.id) })));
+      const activeRooms = await db
+        .select({ id: rooms.id, name: rooms.name, code: rooms.code })
+        .from(rooms)
+        .where(eq(rooms.active, true))
+        .orderBy(rooms.name);
+
+      if (ctx.user.role === "admin") {
+        return [
+          { key: "warehouse", roomId: null, name: "Gudang Pusat", code: null },
+          ...activeRooms.map((room) => ({ key: `room-${room.id}`, roomId: room.id, name: room.name, code: room.code })),
+        ];
+      }
+
+      const authorizedRoomIds = await getAuthorizedRoomIds(ctx.user.id);
+      return activeRooms
+        .filter((room) => authorizedRoomIds.includes(room.id))
+        .map((room) => ({ key: `room-${room.id}`, roomId: room.id, name: room.name, code: room.code }));
+    }),
+    stockHistory: protectedProcedure.input(
+      z.object({
+        roomId: z.number().int().positive().nullable(),
+        startDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+      }),
+    ).query(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
+
+      if (ctx.user.role === "admin") {
+        if (input.roomId !== null) {
+          const activeRoom = await db
+            .select({ id: rooms.id })
+            .from(rooms)
+            .where(and(eq(rooms.id, input.roomId), eq(rooms.active, true)))
+            .limit(1);
+          if (!activeRoom[0]) throw new TRPCError({ code: "BAD_REQUEST", message: "Ruangan tidak ditemukan atau tidak aktif." });
+        }
+      } else {
+        const authorizedRoomIds = await getAuthorizedRoomIds(ctx.user.id);
+        if (input.roomId === null || !authorizedRoomIds.includes(input.roomId)) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Ruangan tidak termasuk akses akun Anda." });
+        }
+      }
+
+      const start = new Date(`${input.startDate}T00:00:00.000Z`);
+      if (Number.isNaN(start.getTime()) || start.toISOString().slice(0, 10) !== input.startDate) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Tanggal awal tidak valid." });
+      }
+
+      const dateKeys = Array.from({ length: 7 }, (_, index) => {
+        const date = new Date(start);
+        date.setUTCDate(date.getUTCDate() + index);
+        return date.toISOString().slice(0, 10);
+      });
+      const todayKey = getJakartaDateKey();
+      if (dateKeys[6] > todayKey) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Rentang tanggal tidak boleh melewati hari ini." });
+      }
+
+      const addDay = (dateKey: string) => {
+        const date = new Date(`${dateKey}T00:00:00.000Z`);
+        date.setUTCDate(date.getUTCDate() + 1);
+        return date.toISOString().slice(0, 10);
+      };
+      const cutoffs = dateKeys.map((dateKey) =>
+        dateKey === todayKey ? new Date() : new Date(`${addDay(dateKey)}T00:00:00.000+07:00`),
+      );
+      const locationFilter = input.roomId === null
+        ? isNull(stockMovements.roomId)
+        : eq(stockMovements.roomId, input.roomId);
+
+      const historyRows = await db
+        .select({
+          itemId: stockMovements.itemId,
+          day0: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[0]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+          day1: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[1]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+          day2: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[2]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+          day3: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[3]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+          day4: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[4]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+          day5: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[5]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+          day6: sql<number>\`COALESCE(SUM(CASE WHEN \${stockMovements.occurredAt} < \${cutoffs[6]} THEN \${stockMovements.quantity} ELSE 0 END), 0)\`,
+        })
+        .from(stockMovements)
+        .where(and(locationFilter, lt(stockMovements.occurredAt, cutoffs[6])))
+        .groupBy(stockMovements.itemId);
+
+      const currentRows = input.roomId === null
+        ? await getStockRows()
+        : await getRoomStockRows(input.roomId);
+      const historyByItem = new Map(historyRows.map((row) => [row.itemId, row]));
+
+      return {
+        dates: dateKeys.map((date) => ({ date, isToday: date === todayKey })),
+        lastUpdatedAt: new Date().toISOString(),
+        rows: currentRows.map((row) => {
+          const history = historyByItem.get(row.itemId);
+          return {
+            ...row,
+            balances: [
+              Number(history?.day0 ?? 0),
+              Number(history?.day1 ?? 0),
+              Number(history?.day2 ?? 0),
+              Number(history?.day3 ?? 0),
+              Number(history?.day4 ?? 0),
+              Number(history?.day5 ?? 0),
+              Number(history?.day6 ?? 0),
+            ],
+          };
+        }),
+      };
     }),
   }),
   analytics: router({
