@@ -357,6 +357,14 @@ export const appRouter = router({
       return getDashboardData("user", roomId, ctx.user.id);
     }),
   }),
+  dashboard: router({
+    roomStocks: adminProcedure.query(async () => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
+      const activeRooms = await db.select({ id: rooms.id, name: rooms.name, code: rooms.code }).from(rooms).where(eq(rooms.active, true)).orderBy(rooms.name);
+      return Promise.all(activeRooms.map(async (room) => ({ ...room, stock: await getRoomStockRows(room.id) })));
+    }),
+  }),
   analytics: router({
     roomDemand: adminProcedure.input(
       z.object({ days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30) }),
