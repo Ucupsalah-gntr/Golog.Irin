@@ -1815,7 +1815,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C8E1E8] bg-white px-2.5 py-2">
                 <div className="min-w-0">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#55727C]">Periode tampilan</p>
-                  <p className="text-xs font-semibold text-[#07304A]">{formatJakartaDayLabel(historyStartDate)} – {formatJakartaDayLabel(historyEndDate)}</p>
+                  <p className="text-xs font-semibold text-[#07304A]">{formatJakartaDayLabel(historyQuery.data.dates[0]?.date ?? historyStartDate)} – {formatJakartaDayLabel(historyQuery.data.dates[6]?.date ?? historyEndDate)}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari sebelumnya" onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, -7))}>
