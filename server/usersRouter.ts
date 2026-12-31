@@ -116,7 +116,16 @@ export const usersRouter = router({
         return profile;
       });
 
-      const { error: metadataError } = await supabaseAdmin.auth.admin.updateUserById(authData.user.id, {\n        user_metadata: { username, name: input.name, role: "user", app_user_id: created.id, user_id: created.id },\n      });\n      if (metadataError) {\n        // The database profile remains authoritative; this metadata only keeps\n        // legacy client-side identity helpers in sync.\n        console.warn("[Users] Could not sync convenience Auth metadata:", metadataError.message);\n      }\n\n      return { success: true as const, user: created, roomIds };
+      const { error: metadataError } = await supabaseAdmin.auth.admin.updateUserById(authData.user.id, {
+        user_metadata: { username, name: input.name, role: "user", app_user_id: created.id, user_id: created.id },
+      });
+      if (metadataError) {
+        // The database profile remains authoritative; this metadata only keeps
+        // legacy client-side identity helpers in sync.
+        console.warn("[Users] Could not sync convenience Auth metadata:", metadataError.message);
+      }
+
+      return { success: true as const, user: created, roomIds };
     } catch (error) {
       // Auth and the application database are separate systems. If the local
       // transaction fails, remove the just-created Auth identity to avoid an
