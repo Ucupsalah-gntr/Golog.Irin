@@ -1788,7 +1788,7 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
                   <span aria-hidden="true">←</span>
                 </Button>
                 <div className="min-w-[190px] flex-1 rounded-lg border border-[#9CCED8] bg-white px-3 py-2 text-center text-xs font-semibold text-[#07304A]">
-                  {formatDate(historyStartDate)} – {formatDate(historyEndDate)}
+                  {formatJakartaDayLabel(historyStartDate)} – {formatJakartaDayLabel(historyEndDate)}
                 </div>
                 <Button type="button" variant="outline" size="icon" aria-label="Tujuh hari berikutnya" disabled={!canMoveToNextHistoryPage} onClick={() => setHistoryStartDate((value) => addJakartaDaysClient(value, 7))}>
                   <span aria-hidden="true">→</span>
