@@ -8,7 +8,8 @@ app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 const health = (_req: express.Request, res: express.Response) => {
-  res.status(200).json({
+  res.statusCode = 200;
+  res.json({
     ok: true,
     service: "gologirin-api",
     supabaseConfigured: Boolean(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL),
@@ -21,7 +22,8 @@ app.get("/health", health);
 app.get("/api/health", health);
 
 app.use((_req: express.Request, res: express.Response) => {
-  res.status(404).json({
+  res.statusCode = 404;
+  res.json({
     ok: false,
     error: "NOT_FOUND",
     message: "Endpoint API tidak ditemukan.",
