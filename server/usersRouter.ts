@@ -1,8 +1,19 @@
+import { createClient } from "@supabase/supabase-js";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { adminProcedure, protectedProcedure, router } from "./_core/trpc.ts";
+import { ENV } from "./_core/env.ts";
 import { auditLogs, getDb, rooms, userRoomAccess, users } from "./db.ts";
+
+const createPetugasInput = z.object({
+  name: z.string().trim().min(2, "Nama minimal 2 karakter.").max(120),
+  username: z.string().trim().toLowerCase().min(3).max(64)
+    .regex(/^[a-z0-9._-]+$/, "Username hanya boleh berisi huruf kecil, angka, titik, garis bawah, dan strip."),
+  email: z.string().trim().email("Format email tidak valid.").max(320).transform((value) => value.toLowerCase()),
+  password: z.string().min(10, "Kata sandi minimal 10 karakter.").max(128),
+  roomIds: z.array(z.number().int().positive()).min(1, "Pilih minimal satu ruangan.").max(50),
+});
 
 export const usersRouter = router({
   myRooms: protectedProcedure.query(async ({ ctx }) => {
@@ -11,14 +22,119 @@ export const usersRouter = router({
     return db.select({ room: rooms }).from(userRoomAccess).innerJoin(rooms, eq(userRoomAccess.roomId, rooms.id)).where(and(eq(userRoomAccess.userId, ctx.user.id), eq(userRoomAccess.active, true), eq(rooms.active, true))).orderBy(rooms.name);
   }),
 
+  createPetugas: adminProcedure.input(createPetugasInput).mutation(async ({ input, ctx }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
+    if (!ENV.supabaseUrl || !ENV.supabaseSecretKey) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "Pembuatan akun belum dikonfigurasi. Admin perlu mengisi SUPABASE_SECRET_KEY pada environment server Vercel.",
+      });
+    }
+
+    const username = input.username;
+    const email = input.email;
+    const roomIds = [...new Set(input.roomIds)];
+
+    const [usernameRows, emailRows] = await Promise.all([
+      db.select({ id: users.id }).from(users)
+        .where(sql`lower(${users.username}) = ${username}`).limit(1),
+      db.select({ id: users.id }).from(users)
+        .where(sql`lower(${users.email}) = ${email}`).limit(1),
+    ]);
+    if (usernameRows.length) throw new TRPCError({ code: "CONFLICT", message: "Username sudah digunakan." });
+    if (emailRows.length) throw new TRPCError({ code: "CONFLICT", message: "Email sudah terdaftar pada akun Golog.Irin." });
+
+    const supabaseAdmin = createClient(ENV.supabaseUrl, ENV.supabaseSecretKey, {
+      auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    });
+
+    const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
+      email,
+      password: input.password,
+      email_confirm: true,
+      user_metadata: { username, name: input.name },
+      app_metadata: { role: "user" },
+    });
+
+    if (authError || !authData.user) {
+      console.error("[Users] Supabase Auth account creation failed:", authError?.message);
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: authError?.message?.toLowerCase().includes("already")
+          ? "Email sudah terdaftar di Supabase Auth."
+          : "Akun login gagal dibuat. Periksa email dan kebijakan kata sandi Supabase.",
+      });
+    }
+
+    try {
+      const created = await db.transaction(async (tx) => {
+        const activeRoomRows = await tx.select({ id: rooms.id }).from(rooms)
+          .where(and(inArray(rooms.id, roomIds), eq(rooms.active, true)))
+          .for("update");
+        const activeRoomIds = new Set(activeRoomRows.map((room) => room.id));
+        if (roomIds.some((roomId) => !activeRoomIds.has(roomId))) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Ada ruangan yang tidak ditemukan atau tidak aktif." });
+        }
+
+        const insertedRows = await tx.insert(users).values({
+          username,
+          name: input.name,
+          email,
+          authUserId: authData.user.id,
+          role: "user",
+          roomId: roomIds[0] ?? null,
+          updatedAt: new Date(),
+        }).returning({ id: users.id, name: users.name, username: users.username, email: users.email });
+
+        const profile = insertedRows[0];
+        if (!profile) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Profil Petugas gagal disimpan." });
+
+        await tx.insert(userRoomAccess).values(roomIds.map((roomId) => ({
+          userId: profile.id,
+          roomId,
+          active: true,
+          updatedAt: new Date(),
+        })));
+
+        await tx.insert(auditLogs).values({
+          actorId: ctx.user.id,
+          action: "create_petugas",
+          entityType: "user",
+          entityId: profile.id,
+          beforeData: null,
+          afterData: {
+            username: profile.username,
+            email: profile.email,
+            role: "user",
+            roomIds: [...roomIds].sort((a, b) => a - b),
+            authUserId: authData.user.id,
+          },
+          notes: "Akun Petugas dibuat oleh Admin",
+        });
+
+        return profile;
+      });
+
+      return { success: true as const, user: created, roomIds };
+    } catch (error) {
+      // Auth and the application database are separate systems. If the local
+      // transaction fails, remove the just-created Auth identity to avoid an
+      // orphaned login that has no Golog.Irin profile.
+      const { error: cleanupError } = await supabaseAdmin.auth.admin.deleteUser(authData.user.id);
+      if (cleanupError) {
+        console.error("[Users] Failed to clean up orphaned Supabase Auth user:", cleanupError.message);
+      }
+      throw error;
+    }
+  }),
+
   assignRooms: adminProcedure.input(z.object({ userId: z.number().int().positive(), roomIds: z.array(z.number().int().positive()).max(50) })).mutation(async ({ input, ctx }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Database belum tersedia." });
     const uniqueRoomIds = Array.from(new Set(input.roomIds));
 
     await db.transaction(async (tx) => {
-      // Serialize concurrent access changes for this account and capture the
-      // complete previous access set inside the same transaction as the update.
       const targetRows = await tx.select({ id: users.id }).from(users)
         .where(eq(users.id, input.userId))
         .limit(1)
@@ -28,18 +144,12 @@ export const usersRouter = router({
 
       const previousAccessRows = await tx.select({ roomId: userRoomAccess.roomId })
         .from(userRoomAccess)
-        .where(and(
-          eq(userRoomAccess.userId, input.userId),
-          eq(userRoomAccess.active, true),
-        ));
+        .where(and(eq(userRoomAccess.userId, input.userId), eq(userRoomAccess.active, true)));
       const previousRoomIds = previousAccessRows.map((row) => row.roomId).sort((a, b) => a - b);
 
       if (uniqueRoomIds.length) {
         const roomRows = await tx.select({ id: rooms.id }).from(rooms)
-          .where(and(
-            inArray(rooms.id, uniqueRoomIds),
-            eq(rooms.active, true),
-          ))
+          .where(and(inArray(rooms.id, uniqueRoomIds), eq(rooms.active, true)))
           .for("update");
         const activeRoomIds = new Set(roomRows.map((room) => room.id));
         if (uniqueRoomIds.some((roomId) => !activeRoomIds.has(roomId))) {
@@ -74,7 +184,6 @@ export const usersRouter = router({
     });
     return { success: true, userId: input.userId, roomIds: uniqueRoomIds } as const;
   }),
-
 
   list: adminProcedure.query(async () => {
     const db = await getDb();
