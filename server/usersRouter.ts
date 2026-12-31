@@ -34,7 +34,7 @@ export const usersRouter = router({
 
     const username = input.username;
     const email = input.email;
-    const roomIds = [...new Set(input.roomIds)];
+    const roomIds = Array.from(new Set(input.roomIds));
 
     const [usernameRows, emailRows] = await Promise.all([
       db.select({ id: users.id }).from(users)
