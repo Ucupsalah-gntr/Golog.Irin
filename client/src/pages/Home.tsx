@@ -1594,6 +1594,8 @@ function StockView({ stock, isAdmin, items, warehouses, onCreateItem, busy, onIm
   async function handleImportFile(file: File) {
     setFileName(file.name);
     try {
+      // Load the spreadsheet parser only when an Admin imports an Excel file.
+      const XLSX = await import("xlsx");
       const data = await file.arrayBuffer();
       const workbook = XLSX.read(data, { type: "array" });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
