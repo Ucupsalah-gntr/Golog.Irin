@@ -1983,6 +1983,18 @@ function InboundView({ items, warehouses, onSubmit, busy }: any) {
   });
   const [itemSearch, setItemSearch] = useState("");
   const [itemPickerOpen, setItemPickerOpen] = useState(false);
+  const itemPickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutsidePointerDown(event: PointerEvent) {
+      if (itemPickerRef.current && !itemPickerRef.current.contains(event.target as Node)) {
+        setItemPickerOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    return () => document.removeEventListener("pointerdown", handleOutsidePointerDown);
+  }, []);
 
   const selectedItem = items.find((item: any) => String(item.id) === form.itemId);
   const normalizedSearch = itemSearch.trim().toLocaleLowerCase();
@@ -2019,7 +2031,7 @@ function InboundView({ items, warehouses, onSubmit, busy }: any) {
       <CardContent>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="Nama barang">
-            <div className="relative">
+            <div ref={itemPickerRef} className="relative">
               <Input
                 value={itemSearch}
                 onChange={(event) => changeItemSearch(event.target.value)}
