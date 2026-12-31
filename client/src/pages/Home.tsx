@@ -1990,44 +1990,7 @@ function InboundView({ items, warehouses, onSubmit, busy }: any) {
     notes: "",
     occurredAt: new Date().toISOString().slice(0, 10),
   });
-  const [itemSearch, setItemSearch] = useState("");
-  const [itemPickerOpen, setItemPickerOpen] = useState(false);
-  const itemPickerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleOutsidePointerDown(event: PointerEvent) {
-      if (itemPickerRef.current && !itemPickerRef.current.contains(event.target as Node)) {
-        setItemPickerOpen(false);
-      }
-    }
-
-    document.addEventListener("pointerdown", handleOutsidePointerDown);
-    return () => document.removeEventListener("pointerdown", handleOutsidePointerDown);
-  }, []);
-
   const selectedItem = items.find((item: any) => String(item.id) === form.itemId);
-  const normalizedSearch = itemSearch.trim().toLocaleLowerCase();
-  const filteredItems = items
-    .filter((item: any) => {
-      if (!normalizedSearch) return true;
-      return (
-        String(item.name ?? "").toLocaleLowerCase().includes(normalizedSearch) ||
-        String(item.sku ?? "").toLocaleLowerCase().includes(normalizedSearch)
-      );
-    })
-    .slice(0, 12);
-
-  function chooseItem(item: any) {
-    setForm((current) => ({ ...current, itemId: String(item.id) }));
-    setItemSearch(String(item.name ?? "") + " · " + String(item.sku ?? ""));
-    setItemPickerOpen(false);
-  }
-
-  function changeItemSearch(value: string) {
-    setItemSearch(value);
-    setItemPickerOpen(true);
-    setForm((current) => ({ ...current, itemId: "" }));
-  }
 
   return (
     <Card className="max-w-3xl border-slate-200/80 shadow-sm">
@@ -2040,58 +2003,20 @@ function InboundView({ items, warehouses, onSubmit, busy }: any) {
       <CardContent>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="Nama barang">
-            <div ref={itemPickerRef} className="relative">
-              <Input
-                value={itemSearch}
-                onChange={(event) => changeItemSearch(event.target.value)}
-                onFocus={() => setItemPickerOpen(true)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setItemPickerOpen(false);
-                  if (event.key === "Enter" && filteredItems.length === 1) {
-                    event.preventDefault();
-                    chooseItem(filteredItems[0]);
-                  }
-                }}
-                placeholder="Ketik nama barang atau SKU…"
-                autoComplete="off"
-                aria-label="Ketik untuk mencari nama barang atau SKU"
-                aria-expanded={itemPickerOpen}
-                aria-controls="inbound-item-options"
-                className="h-10 w-full border-2 border-[#9CCED8] bg-[#FFFFFF] text-sm text-[#07304A]"
-              />
-              {itemPickerOpen && (
-                <div
-                  id="inbound-item-options"
-                  role="listbox"
-                  aria-label="Hasil pencarian barang"
-                  className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-[#9CCED8] bg-white py-1 shadow-xl"
-                >
-                  {filteredItems.length ? (
-                    filteredItems.map((item: any) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="option"
-                        aria-selected={String(item.id) === form.itemId}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => chooseItem(item)}
-                        className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition hover:bg-[#EAF6FA] focus:bg-[#EAF6FA] focus:outline-none"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium text-[#07304A]">{item.name}</span>
-                          <span className="mt-0.5 block text-xs text-slate-500">SKU {item.sku || "—"} · {item.unit || "unit"}</span>
-                        </span>
-                        {String(item.id) === form.itemId && <span className="text-xs font-semibold text-emerald-700">Dipilih</span>}
-                      </button>
-                    ))
-                  ) : (
-                    <p className="px-3 py-3 text-sm text-slate-500">
-                      Barang tidak ditemukan. Daftarkan dahulu di menu Stok Barang.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
+            <SearchableChoice
+              ariaLabel="Nama barang masuk"
+              value={form.itemId}
+              onChange={(itemId) => setForm((current) => ({ ...current, itemId }))}
+              placeholder="Cari nama barang atau SKU…"
+              className="h-10 w-full rounded-md border-2 border-[#9CCED8] bg-[#FFFFFF] px-3 text-sm text-[#07304A]"
+              options={[
+                { value: "", label: "Pilih barang" },
+                ...items.map((item: any) => ({
+                  value: String(item.id),
+                  label: `${item.name} · SKU ${item.sku || "—"} · ${item.unit || "unit"}`,
+                })),
+              ]}
+            />
             {selectedItem ? (
               <p className="mt-1 text-xs text-emerald-700">
                 Barang dipilih: SKU {selectedItem.sku || "—"} · Satuan {selectedItem.unit || "unit"}
