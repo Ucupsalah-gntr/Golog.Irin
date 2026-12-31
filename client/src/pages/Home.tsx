@@ -1,5 +1,4 @@
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
-import * as XLSX from "xlsx";
 import { computeMonthlyPivot } from "@shared/monthly-pivot";
 import { importTemplateCsv, validateItemImport, type ImportPreview } from "@shared/item-import";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -101,7 +100,9 @@ function notificationKindIcon(kind: AppNotification["kind"]) {
 }
 
 type ExcelCell = string | number;
-function downloadWorkbook(filename: string, sheets: Array<{ name: string; rows: ExcelCell[][] }>) {
+async function downloadWorkbook(filename: string, sheets: Array<{ name: string; rows: ExcelCell[][] }>) {
+  // Load the spreadsheet engine only when an Admin exports a report.
+  const XLSX = await import("xlsx");
   const workbook = XLSX.utils.book_new();
 
   for (const sheet of sheets) {
@@ -3008,7 +3009,7 @@ function ReportsView({ report, month, onMonthChange }: any) {
   const totalUsage = Array.from(roomStats.values()).reduce((sum, stats) => sum + stats.used, 0);
   const totalAdjustment = Array.from(warehouseStats.values()).reduce((sum, stats) => sum + stats.adjustment, 0) + Array.from(roomStats.values()).reduce((sum, stats) => sum + stats.adjustment, 0);
 
-  function exportReport() {
+  async function exportReport() {
     const summaryRows: ExcelCell[][] = [
       ["Laporan BMHP Golog.Irin"],
       ["Periode", month],
@@ -3043,7 +3044,7 @@ function ReportsView({ report, month, onMonthChange }: any) {
     }
 
     sheets.push({ name: "Transaksi", rows: movementSheet });
-    downloadWorkbook(`BMHP-${month}.xlsx`, sheets);
+    await downloadWorkbook(`BMHP-${month}.xlsx`, sheets);
   }
 
   return <div className="space-y-6">
