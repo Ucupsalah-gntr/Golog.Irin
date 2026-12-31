@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 import { computeMonthlyPivot } from "@shared/monthly-pivot";
 import { importTemplateCsv, validateItemImport, type ImportPreview } from "@shared/item-import";
@@ -3181,12 +3181,15 @@ function SearchableChoice({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
   const selected = options.find((option) => option.value === value);
   const normalizedQuery = query.trim().toLocaleLowerCase("id");
   const filtered = options.filter((option) =>
     !normalizedQuery || option.label.toLocaleLowerCase("id").includes(normalizedQuery),
   );
+  const activeOption = filtered[activeIndex];
 
   useEffect(() => {
     function handleOutsidePointerDown(event: PointerEvent) {
@@ -3204,6 +3207,28 @@ function SearchableChoice({
     setQuery("");
   }
 
+  function moveActive(direction: -1 | 1) {
+    const enabledIndices = filtered.reduce<number[]>((indices, option, index) => {
+      if (!option.disabled) indices.push(index);
+      return indices;
+    }, []);
+    if (!enabledIndices.length) return;
+
+    setActiveIndex((current) => {
+      const currentPosition = enabledIndices.indexOf(current);
+      const nextPosition = currentPosition < 0
+        ? (direction > 0 ? 0 : enabledIndices.length - 1)
+        : Math.max(0, Math.min(enabledIndices.length - 1, currentPosition + direction));
+      return enabledIndices[nextPosition];
+    });
+  }
+
+  function choose(option: SearchableChoiceOption) {
+    if (option.disabled) return;
+    onChange(option.value);
+    close();
+  }
+
   return (
     <div ref={rootRef} className="relative min-w-0">
       <Input
@@ -3211,18 +3236,61 @@ function SearchableChoice({
         aria-label={ariaLabel}
         aria-expanded={open}
         aria-autocomplete="list"
+        aria-controls={listboxId}
+        aria-activedescendant={open && activeOption ? `${listboxId}-option-${activeIndex}` : undefined}
         value={open ? query : selected?.label ?? ""}
-        onFocus={() => { setQuery(""); setOpen(true); }}
-        onChange={(event) => { setQuery(event.target.value); setOpen(true); }}
+        onFocus={() => {
+          setQuery("");
+          const selectedIndex = options.findIndex((option) => option.value === value && !option.disabled);
+          const firstEnabledIndex = options.findIndex((option) => !option.disabled);
+          setActiveIndex(selectedIndex >= 0 ? selectedIndex : Math.max(0, firstEnabledIndex));
+          setOpen(true);
+        }}
+        onChange={(event) => {
+          const nextQuery = event.target.value;
+          const nextFiltered = options.filter((option) =>
+            !nextQuery.trim() || option.label.toLocaleLowerCase("id").includes(nextQuery.trim().toLocaleLowerCase("id")),
+          );
+          const firstEnabledIndex = nextFiltered.findIndex((option) => !option.disabled);
+          setQuery(nextQuery);
+          setActiveIndex(Math.max(0, firstEnabledIndex));
+          setOpen(true);
+        }}
+        onBlur={(event) => {
+          if (!rootRef.current?.contains(event.relatedTarget as Node | null)) close();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
             close();
-          }
-          if (event.key === "Enter" && open && filtered.length === 1 && !filtered[0].disabled) {
+          } else if (event.key === "ArrowDown") {
             event.preventDefault();
-            onChange(filtered[0].value);
-            close();
+            setOpen(true);
+            moveActive(1);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+            moveActive(-1);
+          } else if (event.key === "Home" && open) {
+            const firstEnabledIndex = filtered.findIndex((option) => !option.disabled);
+            if (firstEnabledIndex >= 0) {
+              event.preventDefault();
+              setActiveIndex(firstEnabledIndex);
+            }
+          } else if (event.key === "End" && open) {
+            const lastEnabledIndex = filtered.reduce((last, option, index) => option.disabled ? last : index, -1);
+            if (lastEnabledIndex >= 0) {
+              event.preventDefault();
+              setActiveIndex(lastEnabledIndex);
+            }
+          } else if (event.key === "Enter" && open) {
+            const option = activeOption && !activeOption.disabled
+              ? activeOption
+              : filtered.find((candidate) => !candidate.disabled);
+            if (option) {
+              event.preventDefault();
+              choose(option);
+            }
           }
         }}
         placeholder={placeholder}
@@ -3231,21 +3299,22 @@ function SearchableChoice({
         className={className || "h-10 w-full rounded-md border border-input bg-background px-3 text-sm"}
       />
       {open && !disabled && (
-        <div role="listbox" aria-label={`Pilihan ${ariaLabel}`} className="absolute z-40 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
-          {filtered.length ? filtered.map((option) => (
-            <button
+        <div id={listboxId} role="listbox" aria-label={`Pilihan ${ariaLabel}`} className="absolute z-40 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+          {filtered.length ? filtered.map((option, index) => (
+            <div
               key={option.value || "__empty"}
-              type="button"
+              id={`${listboxId}-option-${index}`}
               role="option"
               aria-selected={option.value === value}
-              disabled={option.disabled}
+              aria-disabled={Boolean(option.disabled)}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => { onChange(option.value); close(); }}
-              className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-sky-50 focus:bg-sky-50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+              onMouseEnter={() => { if (!option.disabled) setActiveIndex(index); }}
+              onClick={() => choose(option)}
+              className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm text-slate-700 ${option.disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"} ${activeIndex === index ? "bg-sky-50" : "hover:bg-sky-50"}`}
             >
               <span className="min-w-0 truncate">{option.label}</span>
               {option.value === value && <span className="shrink-0 text-xs font-semibold text-emerald-700">Dipilih</span>}
-            </button>
+            </div>
           )) : <p className="px-3 py-3 text-xs text-slate-500">Tidak ada pilihan yang cocok.</p>}
         </div>
       )}
